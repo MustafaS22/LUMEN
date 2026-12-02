@@ -1,6 +1,6 @@
 'use client'
 
-import { Dices, Download, ImageIcon, Palette, Sparkles, Square } from 'lucide-react'
+import { Dices, Download, ImageIcon, Palette, PenLine, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { artStyles, renderArt, sanitizePalette, type ArtPlan } from '@/lib/art'
 import { isAbort, useAI } from '@/lib/ai/engine'
@@ -100,14 +100,14 @@ export function ArtStudio({ block, plan: saved, onPlan, side }: {
 
       <div className="side-stack">
         <section className="glass panel">
-          <h3 className="panel-title"><Sparkles size={16} aria-hidden="true" /> Prompt</h3>
+          <h3 className="panel-title"><PenLine size={16} aria-hidden="true" /> Brief</h3>
           <label htmlFor="art-prompt" className="sr-only">Artwork prompt</label>
           <textarea id="art-prompt" className="field" rows={4} value={spec} onChange={(event) => setSpec(event.target.value)} maxLength={800} style={{ resize: 'vertical', lineHeight: 1.5 }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             {busy
-              ? <button type="button" className="btn btn-glass" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
-              : <button type="button" className="btn btn-primary" onClick={() => void generate()} disabled={!spec.trim() || ai.status === 'unsupported'}><Sparkles size={15} /> Generate</button>}
-            <button type="button" className="btn btn-glass" disabled={!plan} onClick={() => plan && update({ ...plan, seed: Math.floor(Math.random() * 1e6) })}><Dices size={15} /> Remix</button>
+              ? <button type="button" className="btn btn-secondary" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
+              : <button type="button" className="btn btn-primary" onClick={() => void generate()} disabled={!spec.trim() || ai.status === 'unsupported'}><ImageIcon size={15} /> Generate</button>}
+            <button type="button" className="btn btn-secondary" disabled={!plan} onClick={() => plan && update({ ...plan, seed: Math.floor(Math.random() * 1e6) })}><Dices size={15} /> Remix</button>
           </div>
           {error && plan && <p className="notice" style={{ marginTop: 10 }}>{error}</p>}
         </section>

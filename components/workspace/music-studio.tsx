@@ -1,6 +1,6 @@
 'use client'
 
-import { Music2, Pause, Play, Sparkles, Square, Volume2, VolumeX } from 'lucide-react'
+import { Music2, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isAbort, useAI } from '@/lib/ai/engine'
 import { composeMusic } from '@/lib/ai/tasks'
@@ -120,8 +120,8 @@ export function MusicStudio({ block, plan: saved, onPlan }: { block: MusicBlock;
         <h2>{composition?.title || block.title}</h2>
         <span className="spacer" />
         {busy
-          ? <button type="button" className="btn btn-glass btn-sm" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
-          : <button type="button" className="btn btn-glass btn-sm" onClick={() => void generate()} disabled={ai.status === 'unsupported' || !spec.trim()}><Sparkles size={14} /> {plan ? 'Compose again' : 'Compose'}</button>}
+          ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
+          : <button type="button" className="btn btn-secondary btn-sm" onClick={() => void generate()} disabled={ai.status === 'unsupported' || !spec.trim()}><Music2 size={14} /> {plan ? 'Compose again' : 'Compose'}</button>}
       </div>
 
       <div className="transport">
@@ -178,14 +178,14 @@ export function MusicStudio({ block, plan: saved, onPlan }: { block: MusicBlock;
       ) : (
         <div className="empty" style={{ minHeight: 360 }}>
           <Music2 size={26} color="var(--accent)" aria-hidden="true" />
-          <p className={busy ? 'shimmer' : ''}>{busy ? 'Composing on your GPU…' : ai.status === 'unsupported' ? ai.error : error || 'Compose a piece from the brief.'}</p>
+          <p className={busy ? 'muted' : ''}>{busy ? 'Composing…' : ai.status === 'unsupported' ? ai.error : error || 'Compose a piece from the brief.'}</p>
         </div>
       )}
 
       <form className="revise" onSubmit={(event) => { event.preventDefault(); void generate() }}>
         <label htmlFor="music-brief" className="sr-only">Music brief</label>
         <input id="music-brief" className="field" value={spec} onChange={(event) => setSpec(event.target.value)} maxLength={600} placeholder="Genre, mood, tempo, instruments…" disabled={busy} />
-        <button type="submit" className="btn btn-glass" disabled={busy || !spec.trim() || ai.status === 'unsupported'}><Sparkles size={15} /> Compose</button>
+        <button type="submit" className="btn btn-secondary" disabled={busy || !spec.trim() || ai.status === 'unsupported'}><Music2 size={15} /> Compose</button>
       </form>
       {error && plan && <p className="notice" style={{ margin: '0 10px 10px', maxWidth: 'none' }}>{error}</p>}
     </section>

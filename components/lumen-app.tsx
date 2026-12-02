@@ -1,7 +1,8 @@
 'use client'
 
 import {
-  ArrowLeft, ArrowUp, BookOpen, Code2, Cpu, Gauge, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
+  ArrowLeft, ArrowUp, BookOpen, Check, Code2, Copy, GraduationCap, ImageIcon, LayoutGrid, MessageCircle, Music2, PanelLeft, Pencil,
+  RotateCcw, Search, Settings as SettingsIcon, Square, SquarePen, Trash2,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -9,18 +10,23 @@ import { z } from 'zod'
 import { artPlanSchema } from '@/lib/art'
 import { getAI, initAI, isAbort, useAI } from '@/lib/ai/engine'
 import { assistantReply, buildLayout, routeMessage, type Turn } from '@/lib/ai/tasks'
+import { downloadFile } from '@/lib/download'
 import { examples, type Outputs } from '@/lib/examples'
 import { layoutSchema, type LayoutSchema } from '@/lib/layout-schema'
 import { musicPlanSchema } from '@/lib/music'
-import { ModelPanel, statusLabel } from './model-panel'
+import { BuildProgress, shellNames } from './build-progress'
+import { Markdown } from './markdown'
+import { Settings, statusLabel, type GraphicsSetting, type SettingsTab } from './settings'
 import { WorkspaceView } from './workspace/workspace-view'
-import type { Graphics, SceneMode } from './liquid-scene'
+import type { SceneMode } from './liquid-scene'
 
 const LiquidScene = dynamic(() => import('./liquid-scene'), { ssr: false })
 
-const storageKey = 'lumen.workspaces.v2'
-const chatKey = 'lumen.chat.v1'
+const chatsKey = 'lumen.chats.v1'
+const legacyChatKey = 'lumen.chat.v1'
+const workspacesKey = 'lumen.workspaces.v2'
 const graphicsKey = 'lumen.graphics'
+const SIDEBAR = 280
 
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -29,10 +35,15 @@ const messageSchema = z.object({
 })
 type Message = z.infer<typeof messageSchema>
 
+const chatSchema = z.object({ id: z.string(), title: z.string(), updated: z.number(), messages: z.array(messageSchema) })
+type Chat = z.infer<typeof chatSchema>
+
 const workspaceSchema = z.object({
   id: z.string(),
   source: z.enum(['ai', 'example']),
   example: z.string().optional(),
+  chatId: z.string().optional(),
+  created: z.number().optional(),
   layout: layoutSchema,
   outputs: z.object({
     code: z.string().optional().catch(undefined),
@@ -42,71 +53,92 @@ const workspaceSchema = z.object({
 })
 type Workspace = z.infer<typeof workspaceSchema>
 
-const categoryIcon = { Dashboard: LayoutGrid, 'Code studio': Code2, Documents: BookOpen, 'Vector studio': ImageIcon, 'Music studio': Music2 } as Record<string, typeof LayoutGrid>
-const tints: Record<string, [string, string]> = {
-  studio: ['linear-gradient(140deg, #3aa0ff, #6a6bff)', '#3aa0ff'],
-  timer: ['linear-gradient(140deg, #2fd3b4, #2d8bff)', '#2fd3b4'],
-  field: ['linear-gradient(140deg, #ffb36b, #ff6f91)', '#ff9d7a'],
-  aurora: ['linear-gradient(140deg, #9a7bff, #3ad0e8)', '#9a7bff'],
-  drive: ['linear-gradient(140deg, #ff6fb5, #8b5cff)', '#ff6fb5'],
-}
-const shellIcon = { dashboard: LayoutGrid, ide: Code2, publisher: BookOpen, gallery: ImageIcon, music: Music2, answer: MessageCircle }
+const shellIcon: Record<string, typeof LayoutGrid> = { dashboard: LayoutGrid, ide: Code2, publisher: BookOpen, gallery: ImageIcon, music: Music2, answer: MessageCircle }
+const categoryShell: Record<string, string> = { Dashboard: 'dashboard', 'Code studio': 'ide', Documents: 'publisher', 'Vector studio': 'gallery', 'Music studio': 'music' }
 
-const suggestions: [typeof Code2, string][] = [
-  [MessageCircle, 'What should I cook tonight?'],
-  [Code2, 'Build me a neon snake game'],
-  [BookOpen, 'Teach me how black holes form'],
-  [Music2, 'Make a lo-fi beat for studying'],
-  [ImageIcon, 'Design a poster of a lighthouse at dawn'],
-  [LayoutGrid, 'Help me budget two weeks in Japan'],
+/** What LUMEN can turn into. Each one fills the message box with a starting point. */
+const modes: [typeof Code2, string, string][] = [
+  [MessageCircle, 'Talk it through', 'Help me choose between two job offers'],
+  [Code2, 'Build an app or game', 'Build me a neon snake game with a high score'],
+  [GraduationCap, 'Learn a topic', 'Teach me how black holes form'],
+  [LayoutGrid, 'Plan and track', 'Plan a two-week trip to Japan on a $3,000 budget'],
+  [Music2, 'Make music', 'Make a lo-fi beat for studying'],
+  [ImageIcon, 'Design artwork', 'Design a poster of a lighthouse at dawn'],
 ]
 
-function rich(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
-    part.startsWith('**') && part.endsWith('**') ? <strong key={index}>{part.slice(2, -2)}</strong> : part,
-  )
+function load<T>(key: string, schema: z.ZodType<T>): T[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(saved) ? saved.flatMap((item) => {
+      const parsed = schema.safeParse(item)
+      return parsed.success ? [parsed.data] : []
+    }) : []
+  } catch {
+    return []
+  }
+}
+
+function titleFrom(text: string) {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > 46 ? `${line.slice(0, 44).trimEnd()}…` : line
+}
+
+function groupOf(time: number) {
+  const today = new Date().setHours(0, 0, 0, 0)
+  if (time >= today) return 'Today'
+  if (time >= today - 864e5) return 'Yesterday'
+  if (time >= today - 7 * 864e5) return 'Previous 7 days'
+  return 'Older'
+}
+
+function dateLabel(time?: number) {
+  return time ? new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
 }
 
 export function LumenApp() {
   const ai = useAI()
+  const [chats, setChats] = useState<Chat[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [view, setView] = useState<'chat' | 'workspaces'>('chat')
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [recent, setRecent] = useState<Workspace[]>([])
   const [prompt, setPrompt] = useState('')
   const [refinement, setRefinement] = useState('')
-  const [thread, setThread] = useState<Message[]>([])
-  const [job, setJob] = useState<{ kind: 'route' | 'reply' | 'generate' | 'refine'; text: string } | null>(null)
+  const [job, setJob] = useState<{ kind: 'route' | 'reply' | 'generate' | 'refine'; text: string; chatId?: string } | null>(null)
   const [notice, setNotice] = useState('')
   const [scene, setScene] = useState<'off' | 'on' | 'ready'>('off')
   const [sceneKey, setSceneKey] = useState(0)
-  const [graphics, setGraphics] = useState<Graphics>('fancy')
+  const [graphics, setGraphics] = useState<GraphicsSetting>('fancy')
+  const [wide, setWide] = useState(true)
+  const [sidebar, setSidebar] = useState(true)
+  const [query, setQuery] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
   const controller = useRef<AbortController | null>(null)
-  const modelPanel = useRef<HTMLDialogElement>(null)
-  const library = useRef<HTMLDialogElement>(null)
+  const settings = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
+  const activeRef = useRef(activeId)
   const loaded = useRef(false)
 
   useEffect(() => {
     void initAI()
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
-      if (Array.isArray(saved)) setRecent(saved.flatMap((item) => {
-        const parsed = workspaceSchema.safeParse(item)
-        return parsed.success ? [parsed.data] : []
-      }).slice(0, 12))
-    } catch {}
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(chatKey) ?? '[]')
-      if (Array.isArray(saved)) setThread(saved.flatMap((item) => {
-        const parsed = messageSchema.safeParse(item)
-        return parsed.success ? [parsed.data] : []
-      }).slice(-60))
-    } catch {}
+    setRecent(load(workspacesKey, workspaceSchema).slice(0, 40))
+    let saved = load(chatsKey, chatSchema)
+    if (!saved.length) {
+      // Earlier versions kept a single conversation.
+      const legacy = load(legacyChatKey, messageSchema)
+      const first = legacy.find((message) => message.role === 'user')
+      if (first) saved = [{ id: crypto.randomUUID(), title: titleFrom(first.content), updated: Date.now(), messages: legacy }]
+    }
+    setChats(saved)
     try {
       // Without a saved choice, start lighter on devices with few cores or little memory.
-      const saved = localStorage.getItem(graphicsKey)
+      const choice = localStorage.getItem(graphicsKey)
       const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
-      if (saved === 'fancy' || saved === 'optimized') setGraphics(saved)
+      if (choice === 'fancy' || choice === 'optimized' || choice === 'off') setGraphics(choice)
       else if (navigator.hardwareConcurrency <= 4 || memory <= 4) setGraphics('optimized')
     } catch {}
     try {
@@ -114,110 +146,261 @@ export function LumenApp() {
       gl?.getExtension('WEBGL_lose_context')?.loseContext()
       if (gl && !matchMedia('(prefers-reduced-motion: reduce)').matches) setScene('on')
     } catch {}
-    return () => controller.current?.abort()
+    const media = matchMedia(`(min-width: 900px)`)
+    const sync = () => {
+      setWide(media.matches)
+      setSidebar(media.matches)
+    }
+    sync()
+    media.addEventListener('change', sync)
+    return () => {
+      controller.current?.abort()
+      media.removeEventListener('change', sync)
+    }
   }, [])
 
   useEffect(() => {
     if (!loaded.current) return
-    try { localStorage.setItem(chatKey, JSON.stringify(thread.slice(-60))) } catch {}
-  }, [thread])
-  // Declared after the save effect so the first commit (still holding the empty initial thread) is not saved.
+    try { localStorage.setItem(chatsKey, JSON.stringify(chats.slice(0, 60))) } catch {}
+  }, [chats])
+  // Declared after the save effect so the first commit (still holding the empty initial list) is not saved.
   useEffect(() => { loaded.current = true }, [])
 
+  useEffect(() => { activeRef.current = activeId }, [activeId])
+
+  const chat = chats.find((entry) => entry.id === activeId)
+  const thread = chat?.messages ?? []
+  const jobHere = job && job.chatId === activeId
+
   useEffect(() => {
-    if (!workspace) chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [thread, job?.kind, job?.text, workspace])
+    if (!workspace && view === 'chat') chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [thread.length, job?.kind, job?.text, workspace, view])
 
   useEffect(() => {
     if (workspace) heading.current?.focus({ preventScroll: true })
   }, [workspace?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  function persist(next: Workspace[]) {
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const mod = event.metaKey || event.ctrlKey
+      if (mod && event.shiftKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault()
+        newChat()
+      } else if (mod && event.key.toLowerCase() === 'b') {
+        event.preventDefault()
+        setSidebar((open) => !open)
+      } else if (mod && event.key === ',') {
+        event.preventDefault()
+        openSettings('general')
+      } else if (event.key === 'Escape' && controller.current && !document.querySelector('dialog[open]')) {
+        controller.current.abort()
+      }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+
+  function persistWorkspaces(next: Workspace[]) {
     setRecent(next)
-    try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+    try { localStorage.setItem(workspacesKey, JSON.stringify(next)) } catch {}
   }
 
   function remember(item: Workspace) {
-    persist([item, ...recent.filter((entry) => entry.id !== item.id)].slice(0, 12))
+    persistWorkspaces([item, ...recent.filter((entry) => entry.id !== item.id)].slice(0, 40))
+  }
+
+  function closeDrawer() {
+    if (!wide) setSidebar(false)
   }
 
   function open(item: Workspace) {
     controller.current?.abort()
-    library.current?.close()
     setNotice('')
     setRefinement('')
     setWorkspace(item)
     remember(item)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  /** Back to the conversation, keeping its history. */
-  function home() {
-    if (job?.kind === 'refine') controller.current?.abort()
-    setWorkspace(null)
-    setNotice('')
-    library.current?.close()
-  }
-
-  function newChat() {
-    controller.current?.abort()
-    setThread([])
-    setWorkspace(null)
-    setNotice('')
-    setPrompt('')
+    closeDrawer()
     window.scrollTo({ top: 0 })
   }
 
-  async function send(event?: FormEvent, text = prompt) {
+  function openExample(id: string) {
+    const saved = recent.find((item) => item.id === `example-${id}`)
+    const example = examples.find((entry) => entry.id === id)!
+    open(saved ?? { id: `example-${id}`, source: 'example', example: id, layout: example.layout, outputs: example.outputs ?? {} })
+  }
+
+  function openChat(id: string) {
+    if (job?.kind === 'refine') controller.current?.abort()
+    setActiveId(id)
+    setWorkspace(null)
+    setView('chat')
+    setNotice('')
+    closeDrawer()
+  }
+
+  function newChat() {
+    if (job?.kind === 'refine') controller.current?.abort()
+    setActiveId(null)
+    setWorkspace(null)
+    setView('chat')
+    setNotice('')
+    setPrompt('')
+    closeDrawer()
+    window.scrollTo({ top: 0 })
+    window.setTimeout(() => input.current?.focus(), 0)
+  }
+
+  function showWorkspaces() {
+    if (job?.kind === 'refine') controller.current?.abort()
+    setWorkspace(null)
+    setView('workspaces')
+    setNotice('')
+    closeDrawer()
+    window.scrollTo({ top: 0 })
+  }
+
+  /** Leaves a workspace for the chat that made it, or for the workspace list. */
+  function leaveWorkspace() {
+    if (job?.kind === 'refine') controller.current?.abort()
+    const origin = workspace?.chatId && chats.some((entry) => entry.id === workspace.chatId) ? workspace.chatId : null
+    setWorkspace(null)
+    setNotice('')
+    if (origin) {
+      setActiveId(origin)
+      setView('chat')
+    } else setView('workspaces')
+  }
+
+  function openSettings(tab: SettingsTab) {
+    setSettingsTab(tab)
+    closeDrawer()
+    if (!settings.current?.open) settings.current?.showModal()
+  }
+
+  function append(chatId: string, message: Message) {
+    setChats((current) => {
+      const target = current.find((entry) => entry.id === chatId)
+      if (!target) return current
+      const next = { ...target, updated: Date.now(), messages: [...target.messages, message].slice(-80) }
+      return [next, ...current.filter((entry) => entry.id !== chatId)]
+    })
+  }
+
+  function deleteChat(id: string) {
+    const removed = chats.find((entry) => entry.id === id)
+    if (!removed) return
+    if (job?.chatId === id) controller.current?.abort()
+    setChats((current) => current.filter((entry) => entry.id !== id))
+    if (activeId === id) setActiveId(null)
+    setToast({
+      text: `Deleted “${removed.title}”`,
+      undo: () => setChats((current) => [...current, removed].sort((a, b) => b.updated - a.updated)),
+    })
+  }
+
+  function renameChat(id: string, title: string) {
+    const value = title.trim()
+    if (value) setChats((current) => current.map((entry) => (entry.id === id ? { ...entry, title: value.slice(0, 80) } : entry)))
+    setRenaming(null)
+  }
+
+  function deleteWorkspace(id: string) {
+    const removed = recent.find((item) => item.id === id)
+    if (!removed) return
+    persistWorkspaces(recent.filter((item) => item.id !== id))
+    setToast({ text: `Deleted “${removed.layout.title}”`, undo: () => persistWorkspaces([...recent]) })
+  }
+
+  async function send(event?: FormEvent) {
     event?.preventDefault()
-    const value = text.trim()
+    const value = prompt.trim()
     if (!value || controller.current) return
     if (getAI().status === 'unsupported') {
       setNotice(getAI().error)
       return
     }
+    let id = activeId
+    let base: Message[] = chat?.messages ?? []
+    if (!id || !chat) {
+      id = crypto.randomUUID()
+      base = []
+      setChats((current) => [{ id: id!, title: titleFrom(value), updated: Date.now(), messages: [] }, ...current])
+      setActiveId(id)
+      activeRef.current = id
+    }
+    const message: Message = { role: 'user', content: value }
+    append(id, message)
+    setPrompt('')
+    await respond(id, [...base, message])
+  }
+
+  /** Routes the conversation to a chat reply or a built workspace, and adds the result to the chat. */
+  async function respond(chatId: string, messages: Message[]) {
     const active = new AbortController()
     controller.current = active
-    const history: Turn[] = [...thread.map(({ role, content }) => ({ role, content })), { role: 'user', content: value }]
-    setThread((current) => [...current, { role: 'user', content: value }])
-    setPrompt('')
+    const history: Turn[] = messages.map(({ role, content }) => ({ role, content }))
     setNotice('')
-    setJob({ kind: 'route', text: '' })
+    setJob({ kind: 'route', text: '', chatId })
     let partial = ''
     try {
       const route = await routeMessage(history, active.signal)
       if (route.mode === 'chat') {
-        setJob({ kind: 'reply', text: '' })
+        setJob({ kind: 'reply', text: '', chatId })
         const reply = await assistantReply(history, {
           signal: active.signal,
           onText: (text) => {
             partial = text
-            setJob({ kind: 'reply', text })
+            setJob({ kind: 'reply', text, chatId })
           },
         })
-        setThread((current) => [...current, { role: 'assistant', content: reply }])
+        append(chatId, { role: 'assistant', content: reply })
       } else {
-        setJob({ kind: 'generate', text: '' })
-        const layout = await buildLayout(route.request, null, { signal: active.signal, onText: (text) => setJob({ kind: 'generate', text }) })
-        const item: Workspace = { id: crypto.randomUUID(), source: 'ai', layout, outputs: {} }
-        setThread((current) => [...current, {
+        setJob({ kind: 'generate', text: '', chatId })
+        const layout = await buildLayout(route.request, null, { signal: active.signal, onText: (text) => setJob({ kind: 'generate', text, chatId }) })
+        const item: Workspace = { id: crypto.randomUUID(), source: 'ai', chatId, created: Date.now(), layout, outputs: {} }
+        append(chatId, {
           role: 'assistant',
-          content: `I built **${layout.title}** for you. ${layout.summary}`,
+          content: `I made **${layout.title}**. ${layout.summary}`,
           workspace: { id: item.id, title: layout.title, shell: layout.shell },
-        }])
-        open(item)
+        })
+        if (activeRef.current === chatId) open(item)
+        else remember(item)
       }
     } catch (failure) {
       if (isAbort(failure)) {
-        if (partial) setThread((current) => [...current, { role: 'assistant', content: partial }])
+        if (partial) append(chatId, { role: 'assistant', content: partial })
       } else {
         setNotice(failure instanceof SyntaxError
-          ? 'The model’s answer was cut off before it finished. Try a shorter or simpler request.'
+          ? 'The answer was cut off before it finished. Try a shorter or simpler request.'
           : failure instanceof Error ? failure.message : 'The model could not answer.')
       }
     } finally {
       if (controller.current === active) controller.current = null
       setJob(null)
+    }
+  }
+
+  function retry() {
+    if (!chat || controller.current) return
+    const last = chat.messages[chat.messages.length - 1]
+    if (last?.role !== 'assistant' || last.workspace) return
+    const messages = chat.messages.slice(0, -1)
+    setChats((current) => current.map((entry) => (entry.id === chat.id ? { ...entry, messages } : entry)))
+    void respond(chat.id, messages)
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setToast({ text: 'Copied to clipboard' })
+    } catch {
+      setToast({ text: 'Copy failed. Your browser blocked clipboard access.' })
     }
   }
 
@@ -228,9 +411,9 @@ export function LumenApp() {
 
   async function refine(event?: FormEvent) {
     event?.preventDefault()
-    const kind = 'refine' as const
     const value = refinement.trim()
-    if (!value || controller.current) return
+    const current = workspace
+    if (!value || !current || controller.current) return
     if (getAI().status === 'unsupported') {
       setNotice(getAI().error)
       return
@@ -238,286 +421,341 @@ export function LumenApp() {
     const active = new AbortController()
     controller.current = active
     setNotice('')
-    setJob({ kind, text: '' })
-    const current = workspace
-    if (!current) return
+    setJob({ kind: 'refine', text: '' })
     try {
-      const layout = await buildLayout(value, current?.layout ?? null, {
+      const layout = await buildLayout(value, current.layout, {
         signal: active.signal,
-        onText: (text) => setJob({ kind, text }),
+        onText: (text) => setJob({ kind: 'refine', text }),
       })
       if (active.signal.aborted) return
-      update({ ...current, source: current.source, layout, outputs: keepOutputs(current, layout) })
+      update({ ...current, layout, outputs: keepOutputs(current, layout) })
       setRefinement('')
     } catch (failure) {
       if (!isAbort(failure)) setNotice(failure instanceof SyntaxError
-        ? 'The model’s answer was cut off before the workspace was complete. Try a shorter request.'
-        : failure instanceof Error ? failure.message : 'The model could not build this workspace.')
+        ? 'The answer was cut off before the workspace was complete. Try a shorter request.'
+        : failure instanceof Error ? failure.message : 'The model could not update this workspace.')
     } finally {
       if (controller.current === active) controller.current = null
       setJob(null)
     }
   }
 
-  const mode: SceneMode = job?.kind === 'generate' || job?.kind === 'refine' || (ai.busy && job?.kind !== 'reply') ? 'thinking' : workspace ? 'workspace' : thread.length ? 'chat' : 'home'
+  function changeGraphics(value: GraphicsSetting) {
+    setGraphics(value)
+    try { localStorage.setItem(graphicsKey, value) } catch {}
+  }
+
+  const mode: SceneMode = job?.kind === 'generate' || job?.kind === 'refine' ? 'thinking' : workspace ? 'workspace' : thread.length || view === 'workspaces' ? 'chat' : 'home'
   const supported = ai.status !== 'unsupported'
+  const built = recent.filter((item) => item.source === 'ai')
+  const docked = wide && sidebar
 
-  const progress = job && (
-    <div className="glass progress-card" role="status" aria-live="polite">
-      {ai.status === 'loading' ? (
-        <>
-          <header><Cpu size={15} color="var(--accent)" aria-hidden="true" /> <strong>{ai.cached.includes(ai.model) ? 'Loading the model' : 'Downloading the model (first run only)'}</strong><span>{Math.round(ai.progress * 100)}%</span></header>
-          <div className="progress"><i style={{ width: `${ai.progress * 100}%` }} /></div>
-          <pre style={{ maskImage: 'none' }}>{ai.message}</pre>
-        </>
-      ) : (
-        <>
-          <header>
-            <Sparkles size={15} color="var(--accent)" aria-hidden="true" />
-            <strong className="shimmer">{job.text ? (job.kind === 'refine' ? 'Rebuilding the workspace' : 'Building your workspace') : 'Planning the workspace'}</strong>
-            <span>{job.text ? `${Math.round(job.text.length / 3.4)} tokens` : ''}</span>
-          </header>
-          <div className="progress"><i style={{ width: `${Math.min(96, 6 + job.text.length / 40)}%` }} /></div>
-          {job.text && <pre>{job.text.slice(-420)}</pre>}
-        </>
-      )}
-    </div>
-  )
-
-  const libraryContent = (
-    <>
-      <div className="label" style={{ margin: '6px 12px 8px' }}>Examples</div>
-      {examples.map((example) => {
-        const Icon = categoryIcon[example.category] ?? LayoutGrid
-        return (
-          <button key={example.id} type="button" className="library-item" onClick={() => openExample(example.id)}>
-            <Icon size={16} color="var(--accent)" aria-hidden="true" /><span>{example.layout.title}</span><small>{example.category}</small>
-          </button>
-        )
-      })}
-      <div className="label" style={{ margin: '18px 12px 8px', display: 'flex', alignItems: 'center' }}>
-        Recent
-        {recent.some((item) => item.source === 'ai') && (
-          <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => persist(recent.filter((item) => item.source === 'example'))}><Trash2 size={13} /> Clear</button>
-        )}
-      </div>
-      {recent.filter((item) => item.source === 'ai').length ? recent.filter((item) => item.source === 'ai').map((item) => {
-        const Icon = shellIcon[item.layout.shell] ?? History
-        return (
-          <button key={item.id} type="button" className="library-item" onClick={() => open(item)}>
-            <Icon size={16} aria-hidden="true" /><span>{item.layout.title}</span>
-          </button>
-        )
-      }) : <p style={{ margin: '4px 12px', color: 'var(--ink-3)', fontSize: 13 }}>Workspaces you create appear here.</p>}
-    </>
-  )
+  const needle = query.trim().toLowerCase()
+  const listed = needle
+    ? chats.filter((entry) => entry.title.toLowerCase().includes(needle) || entry.messages.some((message) => message.content.toLowerCase().includes(needle)))
+    : chats
+  const groups = listed.reduce<[string, Chat[]][]>((all, entry) => {
+    const name = groupOf(entry.updated)
+    const group = all.find(([label]) => label === name)
+    if (group) group[1].push(entry)
+    else all.push([name, [entry]])
+    return all
+  }, [])
 
   const composer = (
-    <form className="composer liquid" onSubmit={(event) => send(event)} aria-busy={!!job}>
-      <div className="composer-inner">
-        <label htmlFor="prompt" className="sr-only">Message LUMEN</label>
-        <textarea id="prompt" value={prompt} maxLength={2000} rows={thread.length ? 1 : 2} autoFocus
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              event.currentTarget.form?.requestSubmit()
-            }
-          }}
-          placeholder={thread.length ? 'Reply to LUMEN…' : 'Say hi, ask a question, or ask me to build something…'} disabled={!!job && job.kind !== 'refine'} />
-        <div className="composer-footer">
-          <button type="button" className="composer-status btn btn-ghost btn-sm" onClick={() => modelPanel.current?.showModal()}>
-            <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
-            <span>{supported ? (ai.status === 'ready' ? 'Private · runs on your GPU' : ai.status === 'loading' ? `Loading model ${Math.round(ai.progress * 100)}%` : 'Private · model loads on first message') : 'WebGPU required'}</span>
-          </button>
-          {job && job.kind !== 'refine'
-            ? <button type="button" className="btn btn-glass" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
-            : <button type="submit" className="btn btn-primary btn-icon" disabled={!prompt.trim() || !supported} aria-label="Send"><ArrowUp size={17} /></button>}
-        </div>
-      </div>
+    <form className="composer liquid" onSubmit={send} aria-busy={!!jobHere}>
+      <label htmlFor="prompt" className="sr-only">Message LUMEN</label>
+      <textarea id="prompt" ref={input} value={prompt} maxLength={4000} rows={1} autoFocus
+        onChange={(event) => setPrompt(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.currentTarget.form?.requestSubmit()
+          }
+        }}
+        placeholder={thread.length ? 'Reply to LUMEN' : 'Ask anything, or describe what you need'} />
+      {job && job.kind !== 'refine'
+        ? <button type="button" className="btn btn-secondary btn-icon" onClick={() => controller.current?.abort()} aria-label="Stop generating" title="Stop (Esc)"><Square size={13} fill="currentColor" /></button>
+        : <button type="submit" className="btn btn-primary btn-icon" disabled={!prompt.trim() || !supported} aria-label="Send message"><ArrowUp size={17} /></button>}
     </form>
   )
 
-  function openExample(id: string) {
-    const saved = recent.find((item) => item.id === `example-${id}`)
-    const example = examples.find((entry) => entry.id === id)!
-    open(saved ?? { id: `example-${id}`, source: 'example', example: id, layout: example.layout, outputs: example.outputs ?? {} })
-  }
+  const title = workspace ? workspace.layout.title : view === 'workspaces' ? 'Workspaces' : chat?.title ?? 'New chat'
 
   return (
     <>
       <div className="scene" data-mode={mode === 'workspace' ? 'workspace' : 'home'} data-ready={scene === 'ready'} aria-hidden="true">
-        {scene !== 'off' && (
-          <LiquidScene key={`${graphics}-${sceneKey}`} mode={mode} busy={ai.busy} graphics={graphics} onReady={() => setScene('ready')} onLost={() => {
-            setScene('off')
-            if (sceneKey < 3) window.setTimeout(() => {
-              setSceneKey((value) => value + 1)
-              setScene('on')
-            }, 1500)
-          }} />
+        {scene !== 'off' && graphics !== 'off' && (
+          <LiquidScene key={`${graphics}-${sceneKey}`} mode={mode} busy={ai.busy} graphics={graphics} shift={docked ? SIDEBAR / 2 : 0}
+            onReady={() => setScene('ready')}
+            onLost={() => {
+              setScene('off')
+              if (sceneKey < 3) window.setTimeout(() => {
+                setSceneKey((value) => value + 1)
+                setScene('on')
+              }, 1500)
+            }} />
         )}
         <div className="scene-veil" />
       </div>
 
-      <div className="app">
-        <header className="topbar liquid">
-          <button type="button" className="brand" onClick={home} aria-label="LUMEN home">
-            <span className="brand-orb" aria-hidden="true" /> LUMEN
-          </button>
-          {workspace && (
-            <div className="crumb"><span aria-hidden="true">/</span><strong>{workspace.layout.title}</strong></div>
-          )}
-          <div className="topbar-actions">
-            {(workspace || thread.length > 0) && <button type="button" className="btn btn-ghost btn-sm" onClick={newChat}><Plus size={14} /><span className="hide-sm">New chat</span></button>}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => library.current?.showModal()}><Library size={14} /><span className="hide-sm">Library</span></button>
-            <button type="button" className="btn btn-ghost btn-sm" aria-label={`Graphics: ${graphics}. Switch to ${graphics === 'fancy' ? 'optimized' : 'fancy'}.`}
-              title={graphics === 'fancy' ? 'Fancy graphics. Switch to optimized for smoother performance.' : 'Optimized graphics. Switch to fancy for the full effects.'}
-              onClick={() => {
-                const next = graphics === 'fancy' ? 'optimized' : 'fancy'
-                setGraphics(next)
-                try { localStorage.setItem(graphicsKey, next) } catch {}
-              }}>
-              {graphics === 'fancy' ? <Sparkles size={14} /> : <Gauge size={14} />}
-              <span className="hide-sm">{graphics === 'fancy' ? 'Fancy' : 'Optimized'}</span>
+      <div className="app" data-docked={docked} style={{ ['--side' as string]: `${SIDEBAR}px` }}>
+        {!wide && sidebar && <button type="button" className="scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />}
+        <aside className="sidebar glass glass-deep" data-open={sidebar} aria-label="Chats and workspaces" inert={!sidebar}>
+          <div className="side-head">
+            <button type="button" className="brand" onClick={newChat} aria-label="LUMEN, new chat">
+              <img src="/icon.svg" alt="" width={24} height={24} /> LUMEN
             </button>
-            <button type="button" className="btn btn-glass btn-sm model-chip" onClick={() => modelPanel.current?.showModal()} aria-label={`AI model: ${statusLabel(ai)}`}>
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setSidebar(false)} aria-label="Close sidebar" title="Close sidebar (⌘B)"><PanelLeft size={16} /></button>
+          </div>
+
+          <nav className="side-nav">
+            <button type="button" className="side-item" aria-current={!workspace && view === 'chat' && !activeId ? 'page' : undefined} onClick={newChat}>
+              <SquarePen size={16} aria-hidden="true" /> New chat
+            </button>
+            <button type="button" className="side-item" aria-current={!workspace && view === 'workspaces' ? 'page' : undefined} onClick={showWorkspaces}>
+              <LayoutGrid size={16} aria-hidden="true" /> Workspaces {built.length > 0 && <span className="count">{built.length}</span>}
+            </button>
+          </nav>
+
+          <label className="side-search">
+            <Search size={14} aria-hidden="true" />
+            <span className="sr-only">Search chats</span>
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats" />
+          </label>
+
+          <div className="side-list">
+            {groups.map(([name, items]) => (
+              <section key={name}>
+                <h2 className="side-group">{name}</h2>
+                {items.map((entry) => (
+                  <div key={entry.id} className="chat-link" aria-current={!workspace && view === 'chat' && entry.id === activeId ? 'page' : undefined}>
+                    {renaming === entry.id ? (
+                      <input className="rename" defaultValue={entry.title} autoFocus aria-label="Chat name"
+                        onBlur={(event) => renameChat(entry.id, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') renameChat(entry.id, event.currentTarget.value)
+                          if (event.key === 'Escape') setRenaming(null)
+                        }} />
+                    ) : (
+                      <>
+                        <button type="button" className="chat-open" onClick={() => openChat(entry.id)}>
+                          {job?.chatId === entry.id && <span className="dot" data-state="busy" aria-label="Working" />}
+                          <span>{entry.title}</span>
+                        </button>
+                        <span className="chat-actions">
+                          <button type="button" aria-label={`Rename “${entry.title}”`} title="Rename" onClick={() => setRenaming(entry.id)}><Pencil size={13} /></button>
+                          <button type="button" aria-label={`Delete “${entry.title}”`} title="Delete" onClick={() => deleteChat(entry.id)}><Trash2 size={13} /></button>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </section>
+            ))}
+            {!groups.length && <p className="side-empty">{needle ? 'No chats match your search.' : 'Your chats will appear here.'}</p>}
+          </div>
+
+          <div className="side-foot">
+            <button type="button" className="side-item" onClick={() => openSettings('model')} title="AI model">
               <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
-              <span>AI</span><small>{statusLabel(ai)}</small>
+              <span className="ellipsis">{statusLabel(ai)}</span>
+            </button>
+            <button type="button" className="side-item" onClick={() => openSettings('general')}>
+              <SettingsIcon size={16} aria-hidden="true" /> Settings
             </button>
           </div>
-        </header>
+        </aside>
 
-        {!workspace ? (
-          <main className={thread.length ? 'conversation' : 'home'}>
-            {thread.length === 0 ? (
-              <>
-                <section className="hero" aria-labelledby="hero-title">
-                  <h1 id="hero-title">Hi, I’m LUMEN.<br /><em>Ask me anything.</em></h1>
-                  <p>Chat like you would with any assistant. When you want a game, an app, a song, artwork, or a lesson, I’ll build it right here. Everything runs privately on your device.</p>
-                  {composer}
-                  {notice && <p className="notice" role="alert">{notice}</p>}
-                  {!supported && !notice && <p className="notice">{ai.error} You can still open every example below.</p>}
-                  {!job && (
-                    <div className="suggestions">
-                      {suggestions.map(([Icon, text]) => (
-                        <button key={text} type="button" className="chip" onClick={() => void send(undefined, text)} disabled={!supported}><Icon size={14} aria-hidden="true" /> {text}</button>
-                      ))}
-                    </div>
-                  )}
-                </section>
+        <div className="main">
+          <header className="main-head">
+            {!sidebar && (
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setSidebar(true)} aria-label="Open sidebar" title="Open sidebar (⌘B)"><PanelLeft size={16} /></button>
+            )}
+            <p className="main-title">{title}</p>
+            {!sidebar && (
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={newChat} aria-label="New chat" title="New chat (⌘⇧O)"><SquarePen size={16} /></button>
+            )}
+          </header>
 
-                <div className="section-head">
-                  <div>
-                    <h2>Things I can build</h2>
-                    <p>Open an example. No download needed.</p>
-                  </div>
+          {workspace ? (
+            <main className="workspace">
+              <div className="ws-head">
+                <button type="button" className="btn btn-ghost btn-sm back" onClick={leaveWorkspace}>
+                  <ArrowLeft size={14} /> {workspace.chatId && chats.some((entry) => entry.id === workspace.chatId) ? 'Back to chat' : 'All workspaces'}
+                </button>
+                <div className="ws-title">
+                  <h1 ref={heading} tabIndex={-1}>{workspace.layout.title}</h1>
+                  <span className="tag">{shellNames[workspace.layout.shell] ?? 'Workspace'}{workspace.source === 'example' ? ' · Template' : ''}</span>
                 </div>
-                <div className="cards">
-                  {examples.map((example) => {
-                    const Icon = categoryIcon[example.category] ?? LayoutGrid
-                    const [tint, glow] = tints[example.id] ?? tints.studio
+                {workspace.layout.summary && <p>{workspace.layout.summary}</p>}
+              </div>
+              <WorkspaceView
+                key={workspace.id}
+                layout={workspace.layout}
+                outputs={workspace.outputs as Outputs}
+                onLayout={(layout) => update({ ...workspace, layout })}
+                onOutputs={(outputs) => update({ ...workspace, outputs })}
+              />
+              <div className="dock-wrap">
+                {job?.kind === 'refine' && <BuildProgress text={job.text} refining />}
+                {notice && <p className="notice" role="alert">{notice}</p>}
+                <form className="dock liquid" onSubmit={refine}>
+                  <label htmlFor="refine" className="sr-only">Describe a change to this workspace</label>
+                  <input id="refine" value={refinement} onChange={(event) => setRefinement(event.target.value)} maxLength={500} autoComplete="off"
+                    placeholder={supported ? 'Describe a change to this workspace' : 'Changes need WebGPU'} disabled={!!job || !supported} />
+                  {job?.kind === 'refine'
+                    ? <button type="button" className="btn btn-secondary btn-icon" onClick={() => controller.current?.abort()} aria-label="Stop"><Square size={13} fill="currentColor" /></button>
+                    : <button type="submit" className="btn btn-primary btn-icon" disabled={!refinement.trim() || !!job || !supported} aria-label="Apply change"><ArrowUp size={16} /></button>}
+                </form>
+              </div>
+            </main>
+          ) : view === 'workspaces' ? (
+            <main className="library">
+              <header className="page-head">
+                <h1>Workspaces</h1>
+                <p>Everything LUMEN has built for you. Open one to keep using it, or describe a change to reshape it.</p>
+              </header>
+              {built.length ? (
+                <div className="ws-grid">
+                  {built.map((item) => {
+                    const Icon = shellIcon[item.layout.shell] ?? LayoutGrid
                     return (
-                      <button key={example.id} type="button" className="glass card" onClick={() => openExample(example.id)}>
-                        <span className="card-icon" style={{ ['--tint' as string]: tint, ['--glow' as string]: glow }}><Icon size={19} aria-hidden="true" /></span>
-                        <small>{example.category}</small>
-                        <strong>{example.layout.title}</strong>
-                        <p>{example.description}</p>
-                      </button>
+                      <article key={item.id} className="ws-card">
+                        <button type="button" className="ws-card-open" onClick={() => open(item)}>
+                          <span className="icon-box"><Icon size={16} aria-hidden="true" /></span>
+                          <strong>{item.layout.title}</strong>
+                          <p>{item.layout.summary}</p>
+                          <small>{shellNames[item.layout.shell]}{item.created ? ` · ${dateLabel(item.created)}` : ''}</small>
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-icon btn-sm ws-card-delete" aria-label={`Delete “${item.layout.title}”`} title="Delete" onClick={() => deleteWorkspace(item.id)}><Trash2 size={14} /></button>
+                      </article>
                     )
                   })}
                 </div>
-
-                <p className="footer-note">
-                  Powered by open-weight Qwen models through WebLLM and WebGPU. Weights are cached by your browser; prompts never leave this device.<br />
-                  <a href="https://github.com/MustafaS22/LUMEN" target="_blank" rel="noreferrer">Source on GitHub</a>
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="thread" aria-live="polite">
-                  {thread.map((message, index) => (
-                    <div key={index} className={`turn ${message.role}`}>
-                      {message.role === 'assistant' && <span className="brand-orb turn-orb" aria-hidden="true" />}
-                      <div className="turn-body">
-                        <div className={`bubble ${message.role}`}>{rich(message.content)}</div>
-                        {message.workspace && (() => {
-                          const saved = recent.find((item) => item.id === message.workspace!.id)
-                          const Icon = shellIcon[message.workspace.shell as keyof typeof shellIcon] ?? LayoutGrid
-                          return (
-                            <button type="button" className="glass workspace-chip" disabled={!saved} onClick={() => saved && open(saved)}>
-                              <span className="card-icon"><Icon size={17} aria-hidden="true" /></span>
-                              <span><strong>{message.workspace.title}</strong><small>{saved ? 'Open workspace' : 'No longer saved'}</small></span>
-                            </button>
-                          )
-                        })()}
-                      </div>
-                    </div>
-                  ))}
-                  {job && job.kind !== 'refine' && (
-                    <div className="turn assistant">
-                      <span className="brand-orb turn-orb" aria-hidden="true" />
-                      <div className="turn-body">
-                        {job.kind === 'generate' || ai.status === 'loading' ? progress : (
-                          <div className="bubble assistant">
-                            {job.text ? rich(job.text) : <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {notice && <p className="notice" role="alert" style={{ margin: 0 }}>{notice}</p>}
-                  <div ref={chatEnd} />
+              ) : (
+                <div className="empty-state">
+                  <LayoutGrid size={20} aria-hidden="true" />
+                  <p>Nothing built yet. Ask LUMEN for an app, a lesson, a plan, a song, or artwork and it will show up here.</p>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={newChat}>Start a chat</button>
                 </div>
-                <div className="thread-composer">{composer}</div>
-              </>
-            )}
-          </main>
-        ) : (
-          <main className="workspace">
-            <button type="button" className="btn btn-ghost btn-sm back" onClick={home}><ArrowLeft size={14} /> Back to chat</button>
-            <div className="ws-head">
-              <div>
-                <h1 ref={heading} tabIndex={-1}>{workspace.layout.title}</h1>
-                {workspace.layout.summary && <p>{workspace.layout.summary}</p>}
+              )}
+              <header className="page-head sub">
+                <h2>Templates</h2>
+                <p>Ready-made workspaces. They open instantly, with no model download.</p>
+              </header>
+              <div className="ws-grid">
+                {examples.map((example) => {
+                  const Icon = shellIcon[categoryShell[example.category]] ?? LayoutGrid
+                  return (
+                    <article key={example.id} className="ws-card">
+                      <button type="button" className="ws-card-open" onClick={() => openExample(example.id)}>
+                        <span className="icon-box"><Icon size={16} aria-hidden="true" /></span>
+                        <strong>{example.layout.title}</strong>
+                        <p>{example.description}</p>
+                        <small>{shellNames[categoryShell[example.category]] ?? example.category}</small>
+                      </button>
+                    </article>
+                  )
+                })}
               </div>
-              <span className="badge">{workspace.source === 'example' ? 'Example' : <><Sparkles size={12} /> Built on-device</>}</span>
-            </div>
-            <WorkspaceView
-              key={workspace.id}
-              layout={workspace.layout}
-              outputs={workspace.outputs as Outputs}
-              onLayout={(layout) => update({ ...workspace, layout })}
-              onOutputs={(outputs) => update({ ...workspace, outputs })}
-            />
-            {job?.kind === 'refine' && <div style={{ position: 'fixed', left: '50%', bottom: 86, translate: '-50% 0', width: 'min(calc(100% - 28px), 720px)', zIndex: 20 }}>{progress}</div>}
-            {notice && <p className="notice" role="alert">{notice}</p>}
-            <form className="dock liquid" onSubmit={(event) => refine(event)}>
-              <Sparkles size={17} className="lead" aria-hidden="true" />
-              <label htmlFor="refine" className="sr-only">Change this workspace</label>
-              <input id="refine" value={refinement} onChange={(event) => setRefinement(event.target.value)} maxLength={500} autoComplete="off"
-                placeholder={supported ? 'Ask LUMEN to change this workspace…' : 'Refining needs WebGPU'} disabled={!!job || !supported} />
-              {job?.kind === 'refine'
-                ? <button type="button" className="btn btn-glass btn-icon" onClick={() => controller.current?.abort()} aria-label="Stop"><Square size={14} /></button>
-                : <button type="submit" className="btn btn-primary btn-icon" disabled={!refinement.trim() || !!job || !supported} aria-label="Apply change"><ArrowUp size={16} /></button>}
-            </form>
-          </main>
-        )}
+            </main>
+          ) : thread.length === 0 && !jobHere ? (
+            <main className="welcome">
+              <h1>What do you need?</h1>
+              <p className="lede">
+                LUMEN adapts to the task. Ask a question and it answers. Ask for more and it becomes the tool for the job: an app, a lesson, a planner, a studio. You can keep reshaping it as you go.
+              </p>
+              {composer}
+              {notice && <p className="notice" role="alert">{notice}</p>}
+              {!supported && !notice && <p className="notice">{ai.error} You can still open the templates in Workspaces.</p>}
+              <div className="modes">
+                {modes.map(([Icon, label, example]) => (
+                  <button key={label} type="button" className="mode" onClick={() => {
+                    setPrompt(example)
+                    input.current?.focus()
+                  }}>
+                    <Icon size={16} aria-hidden="true" />
+                    <span><strong>{label}</strong><small>{example}</small></span>
+                  </button>
+                ))}
+              </div>
+              <p className="fineprint">Runs privately on your device. LUMEN can make mistakes, so check anything important.</p>
+            </main>
+          ) : (
+            <main className="conversation">
+              <div className="thread" aria-live="polite">
+                {thread.map((message, index) => {
+                  const last = index === thread.length - 1
+                  return (
+                    <div key={index} className={`turn ${message.role}${last ? ' last' : ''}`}>
+                      {message.role === 'user' ? <div className="bubble">{message.content}</div> : (
+                        <div className="answer">
+                          <Markdown text={message.content} />
+                          {message.workspace && (() => {
+                            const saved = recent.find((item) => item.id === message.workspace!.id)
+                            const Icon = shellIcon[message.workspace.shell] ?? LayoutGrid
+                            return (
+                              <button type="button" className="ws-link" disabled={!saved} onClick={() => saved && open(saved)}>
+                                <span className="icon-box"><Icon size={16} aria-hidden="true" /></span>
+                                <span><strong>{message.workspace.title}</strong><small>{saved ? `${shellNames[message.workspace.shell] ?? 'Workspace'} · Open` : 'Deleted'}</small></span>
+                              </button>
+                            )
+                          })()}
+                          {!message.workspace && (
+                            <div className="turn-actions">
+                              <button type="button" onClick={() => copy(message.content)} aria-label="Copy reply" title="Copy"><Copy size={14} /></button>
+                              {last && !job && <button type="button" onClick={retry} aria-label="Regenerate reply" title="Regenerate"><RotateCcw size={14} /></button>}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {jobHere && (
+                  <div className="turn assistant">
+                    <div className="answer">
+                      {job.kind === 'generate' || ai.status === 'loading' ? <BuildProgress text={job.kind === 'generate' ? job.text : ''} />
+                        : job.text ? <Markdown text={job.text} />
+                          : <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
+                    </div>
+                  </div>
+                )}
+                {notice && <p className="notice" role="alert">{notice}</p>}
+                <div ref={chatEnd} />
+              </div>
+              <div className="thread-composer">
+                {composer}
+                <p className="fineprint">Runs privately on your device. LUMEN can make mistakes.</p>
+              </div>
+            </main>
+          )}
+        </div>
       </div>
 
-      <ModelPanel ref={modelPanel} />
-      <dialog ref={library} className="sheet glass" aria-labelledby="library-title">
-        <div className="sheet-head">
-          <Library size={18} color="var(--accent)" aria-hidden="true" />
-          <h2 id="library-title">Library</h2>
-          <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => library.current?.close()} aria-label="Close"><X size={16} /></button>
+      {toast && (
+        <div className="toast" role="status">
+          <Check size={14} aria-hidden="true" />
+          <span>{toast.text}</span>
+          {toast.undo && <button type="button" onClick={() => { toast.undo?.(); setToast(null) }}>Undo</button>}
         </div>
-        {libraryContent}
-      </dialog>
+      )}
+
+      <Settings ref={settings} tab={settingsTab} onTab={setSettingsTab} graphics={graphics} onGraphics={changeGraphics}
+        counts={{ chats: chats.length, workspaces: built.length }}
+        onExport={() => downloadFile('lumen-export.json', JSON.stringify({ exported: new Date().toISOString(), chats, workspaces: built }, null, 2), 'application/json')}
+        onClearChats={() => {
+          controller.current?.abort()
+          setChats([])
+          setActiveId(null)
+        }}
+        onClearWorkspaces={() => persistWorkspaces(recent.filter((item) => item.source === 'example'))} />
     </>
   )
 }
 
-/** Keeps generated code, art, and music when a refinement leaves that maker block's brief unchanged. */
+/** Keeps generated code, art, and music when a change leaves that maker block's brief unchanged. */
 function keepOutputs(current: Workspace, layout: LayoutSchema): Outputs {
   const spec = (layout_: LayoutSchema, type: string) => layout_.blocks.find((block) => block.type === type && 'spec' in block) as { spec: string } | undefined
   const same = (type: string) => spec(current.layout, type)?.spec === spec(layout, type)?.spec

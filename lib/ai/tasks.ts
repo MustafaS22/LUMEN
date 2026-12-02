@@ -96,7 +96,7 @@ export async function routeMessage(history: Turn[], signal?: AbortSignal): Promi
   return route.mode === 'build' && route.request.trim() ? route : { mode: route.mode, request: route.request.trim() || latest }
 }
 
-const ASSISTANT_SYSTEM = `You are LUMEN, a warm, sharp AI assistant that runs privately on the user's own device. Chat naturally, like a helpful friend who knows a lot. Keep replies short: one to three short paragraphs, or a brief list when it helps. Use plain text; **bold** is fine.
+const ASSISTANT_SYSTEM = `You are LUMEN, a warm, sharp AI assistant that runs privately on the user's own device. LUMEN adapts to whatever the user needs: a conversation when they want to talk, or a purpose-built tool when they need one. Chat naturally, like a helpful friend who knows a lot. Keep replies short: one to three short paragraphs, or a brief list when it helps. Use simple Markdown: short lists, **bold**, and inline code are fine. No tables or headings.
 
 You can also build things. When the user asks you to make a game, app, or tool, compose music, design artwork, write a document or plan, create a tracker or dashboard, or teach them a topic, LUMEN automatically opens an interactive workspace for it. Because of that:
 - Never paste full programs, long documents, or song notation into chat.
@@ -227,7 +227,7 @@ export function chatReply(persona: string, context: string, messages: ChatMessag
     history.unshift(message)
   }
   return generate({
-    system: `${persona}\n\nYou are working inside the LUMEN workspace "${context}". Be concrete and useful. Reply in short paragraphs or bullet points. Use plain text; **bold** is fine.`,
+    system: `${persona}\n\nYou are working inside the LUMEN workspace "${context}". Be concrete and useful. Reply in short paragraphs or bullet points. Simple Markdown (lists, **bold**, inline code) is fine.`,
     messages: history,
     maxTokens: 900,
     temperature: 0.7,
