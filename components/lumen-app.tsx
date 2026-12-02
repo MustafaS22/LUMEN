@@ -3,7 +3,6 @@
 import {
   ArrowLeft, ArrowUp, BookOpen, Code2, Cpu, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
 } from 'lucide-react'
-import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { z } from 'zod'
 import { artPlanSchema } from '@/lib/art'
@@ -12,12 +11,9 @@ import { assistantReply, buildLayout, routeMessage, type Turn } from '@/lib/ai/t
 import { examples, type Outputs } from '@/lib/examples'
 import { layoutSchema, type LayoutSchema } from '@/lib/layout-schema'
 import { musicPlanSchema } from '@/lib/music'
-import { GlassEffects } from './glass-effects'
 import { ModelPanel, statusLabel } from './model-panel'
 import { WorkspaceView } from './workspace/workspace-view'
-import type { SceneMode } from './liquid-scene'
-
-const LiquidScene = dynamic(() => import('./liquid-scene'), { ssr: false })
+import { LiquidGlass, type SceneMode } from './liquid-glass'
 
 const storageKey = 'lumen.workspaces.v2'
 const chatKey = 'lumen.chat.v1'
@@ -76,8 +72,6 @@ export function LumenApp() {
   const [thread, setThread] = useState<Message[]>([])
   const [job, setJob] = useState<{ kind: 'route' | 'reply' | 'generate' | 'refine'; text: string } | null>(null)
   const [notice, setNotice] = useState('')
-  const [scene, setScene] = useState<'off' | 'on' | 'ready'>('off')
-  const [sceneKey, setSceneKey] = useState(0)
   const controller = useRef<AbortController | null>(null)
   const modelPanel = useRef<HTMLDialogElement>(null)
   const library = useRef<HTMLDialogElement>(null)
@@ -100,12 +94,6 @@ export function LumenApp() {
         const parsed = messageSchema.safeParse(item)
         return parsed.success ? [parsed.data] : []
       }).slice(-60))
-    } catch {}
-    try {
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-      const gl = document.createElement('canvas').getContext('webgl2')
-      gl?.getExtension('WEBGL_lose_context')?.loseContext()
-      if (gl && !reduced) setScene('on')
     } catch {}
     return () => controller.current?.abort()
   }, [])
@@ -252,7 +240,8 @@ export function LumenApp() {
     }
   }
 
-  const mode: SceneMode = job?.kind === 'generate' || job?.kind === 'refine' || (ai.busy && job?.kind !== 'reply') ? 'thinking' : workspace ? 'workspace' : thread.length ? 'chat' : 'home'
+  const mode: SceneMode = workspace ? 'workspace' : thread.length ? 'chat' : 'home'
+  const thinking = job?.kind === 'generate' || job?.kind === 'refine' || (ai.busy && job?.kind !== 'reply')
   const supported = ai.status !== 'unsupported'
 
   const progress = job && (
@@ -339,17 +328,8 @@ export function LumenApp() {
 
   return (
     <>
-      <GlassEffects />
-      <div className="scene" data-mode={mode === 'workspace' ? 'workspace' : 'home'} data-ready={scene === 'ready'} aria-hidden="true">
-        {scene !== 'off' && (
-          <LiquidScene key={sceneKey} mode={mode} busy={ai.busy} onReady={() => setScene('ready')} onLost={() => {
-            setScene('off')
-            if (sceneKey < 3) window.setTimeout(() => {
-              setSceneKey((value) => value + 1)
-              setScene('on')
-            }, 1500)
-          }} />
-        )}
+      <div className="scene" data-mode={mode} aria-hidden="true">
+        <LiquidGlass mode={mode} thinking={thinking} />
         <div className="scene-veil" />
       </div>
 
