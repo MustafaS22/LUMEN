@@ -1,12 +1,14 @@
 # LUMEN
 
-LUMEN turns a plain-language prompt into an interactive workspace. Ask for a dashboard, a browser tool, a document, a conversation, vector artwork, or a short composition. The app chooses a workspace suited to the task and lets you refine its layout with a follow-up prompt.
+**Describe it. Watch it become an app.**
 
-![LUMEN home screen with the animated glass object, frosted prompt composer, and workspace library](docs/screenshots/frosted-workspace-home.webp)
+LUMEN turns one sentence into a working workspace: a dashboard, a playable game, a document, a vector poster, or a multitrack song. The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server. Prompts never leave your device.
+
+![LUMEN home screen with the liquid glass orb, aurora light, and prompt composer](docs/screenshots/home.jpg)
 
 ## Run locally
 
-Use Node.js 22 or newer and pnpm 11. The project pins the pnpm release in `package.json`.
+Use Node.js 22 or newer and pnpm 11.
 
 ```sh
 git clone https://github.com/MustafaS22/LUMEN.git
@@ -15,49 +17,45 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). To run a production build locally, use `pnpm build` followed by `pnpm start`.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) in a browser with WebGPU: recent Chrome, Edge, or Safari. For a production build, run `pnpm build` and then `pnpm start`.
 
-### Connect ChatGPT
+## The on-device model
 
-1. Choose **Connect ChatGPT**, then **Continue with ChatGPT**.
-2. Finish sign-in in the window opened by LUMEN and approve ChatGPT plan usage.
-3. Return to LUMEN and build a workspace. The connection panel shows the connected account, available models, and a **Manage usage** link.
+LUMEN uses [WebLLM](https://github.com/mlc-ai/web-llm) to run quantized [Qwen](https://huggingface.co/Qwen) models in a Web Worker with WebGPU. Pick a model from **On-device AI** in the top bar:
 
-LUMEN uses [OpenAI’s Sign in with ChatGPT flow for local apps](https://developers.openai.com/siwc/token-sharing-open-source). Live features need an eligible account with plan usage enabled. Sign-in uses your operating system’s credential store, such as macOS Keychain, Windows Credential Manager, or a supported Linux desktop keyring. The three built-in examples work without an account. Set `LUMEN_AUTH_DIR` to an absolute path if you want to override the local encrypted connection directory.
+| Model | Size | Best for |
+| --- | --- | --- |
+| Swift · Qwen2.5 1.5B | ≈1 GB | Fast chat and simple workspaces |
+| Balanced · Qwen2.5 3B (default) | ≈1.8 GB | Layouts, code, and music |
+| Deep · Qwen3 4B | ≈2.3 GB | Best quality on capable GPUs |
 
-## What you can do
+The first build downloads the weights once from Hugging Face. After that the browser cache serves them, and LUMEN starts the model automatically when you return. You can remove a download from the same panel.
 
-| Workspace | How to use it |
+Structured output is reliable on small models because generation is **grammar-constrained**: layouts, music, and artwork are decoded against JSON schemas derived from the app's Zod types, so the model cannot return malformed JSON.
+
+## What it builds
+
+| Studio | What you get |
 | --- | --- |
-| Dashboard | Read metrics, charts, tables, and timelines. Tick tasks in a dashboard checklist. |
-| Code studio | Build or edit a single HTML file, run it in a sandboxed browser preview, request AI revisions, and download the file. |
-| Documents | Edit sections, navigate the outline, and export the document as plain text. |
-| Conversation | Ask a follow-up in a workspace that carries the topic and chat context. |
-| Vector studio | Turn a prompt into a downloadable SVG illustration, icon, or simple poster. |
-| Music studio | Compose a short multitrack piece and play it back with Web Audio. |
+| Dashboard | Stats, charts, checklists, tables, and timelines, with an assistant beside them. |
+| Code studio | A single-file HTML app written live into the editor, running in a sandboxed preview. Revise it in plain language and download it. |
+| Documents | Editable sections with an outline and Markdown export. |
+| Conversation | A specialist assistant set up for your exact question. |
+| Vector studio | A layered SVG poster from a model-chosen palette and composition. Swap styles and colors, remix, and export SVG or PNG. |
+| Music studio | The model writes a key, progression, melody, and groove; LUMEN arranges lead, chords, bass, and drums and plays them with Web Audio. Change tempo, key, and scale live. |
 
-**Try it without signing in.** Open **Studio launch dashboard**, start the **Focus timer**, or edit **A field guide to observation**. The library’s **Recent** section keeps up to eight layouts in this browser, including dashboard checklist changes and document edits. Download code or artwork you want to keep. Recent layouts do not store chat transcripts or media outputs.
+Ask for a change in the dock at the bottom of any workspace to rebuild it. **Five examples work without downloading a model**, including a playable synthwave loop and a vector poster. Recent workspaces, edits, and generated code, art, and music are kept in this browser.
 
-### Studio launch dashboard
-
-![Frosted LUMEN dashboard with glass shards visible behind the launch metrics, chart, and checklist](docs/screenshots/frosted-dashboard.webp)
-
-### Focus timer
-
-![LUMEN code studio showing editable HTML alongside the running focus timer](docs/screenshots/frosted-code-studio.webp)
-
-### Document studio on mobile
-
-![LUMEN document studio on a phone, with section navigation and an editable text area](docs/screenshots/frosted-mobile-document.webp)
+![A dashboard workspace in LUMEN](docs/screenshots/dashboard.jpg)
 
 ## How it works
 
-- **Next.js App Router** serves the React workspace and the loopback-only API routes.
-- **OpenAI Responses API** uses the plan authorized by the signed-in user. The official local DevKit manages authorization, token refresh, and encrypted connection storage. Browser code receives connection status and model names.
-- **Zod** validates model-generated layouts, music notes, and vector primitives before rendering them. Code runs in an isolated iframe with restrictions on external resources. Downloaded HTML runs under the policy of whatever environment opens it, so review it before sharing or hosting it.
-- **Three.js** renders the glass object where WebGL is available. The workspace uses translucent surfaces that frost the scene behind them. The app shows a still of the same scene when WebGL or motion is disabled.
-
-LUMEN is designed to run on your own machine. Keep it bound to loopback and avoid exposing or forwarding its local port. Prompts and the context required to answer them go to OpenAI when you use connected features. The dashboard shows the data you supply or explicitly labeled sample data. ChatGPT plan usage currently supports the text features used here, and the vector studio builds SVGs from validated text output. See [OpenAI’s preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+- **Next.js App Router** serves a fully client-side app. There are no API routes.
+- **WebLLM + WebGPU** run the model in a Web Worker so the interface and the 3D scene stay smooth. One request runs at a time through a small queue.
+- **Zod** defines every structure the model produces and validates layouts restored from storage.
+- **Three.js / React Three Fiber** render the liquid glass orb with a transmission material that refracts a shader-driven aurora. The scene drops to 24 fps while the model is generating to leave the GPU to inference, and falls back to a static gradient when WebGL or motion is unavailable.
+- **Liquid glass UI**: translucent panes with backdrop blur, rim lighting, and a pointer-tracking sheen. In Chromium, floating controls also refract the scene through an SVG displacement filter.
+- Generated apps run in an `allow-scripts` sandbox with a CSP that blocks all network access. Downloaded HTML runs under whatever environment opens it, so review it before hosting it.
 
 ## Development
 
@@ -66,4 +64,4 @@ pnpm typecheck
 pnpm build
 ```
 
-GitHub Actions runs both checks on pushes to `main` and on pull requests. The upstream OpenAI DevKit sources in [`vendor/siwc-local`](vendor/siwc-local) carry their own noncommercial license and attribution.
+GitHub Actions runs both on pushes to `main` and on pull requests.
