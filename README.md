@@ -4,6 +4,8 @@
 
 LUMEN starts as a plain chatbot. Say hi, ask a question, or get advice and it simply replies. When you ask it to make something — a game, an app, a lesson, a song, a poster, a tracker — it builds a working workspace for it: a playable game, a guided lesson with a tutor, a dashboard, a vector poster, or a multitrack song. A small router call on the model decides which mode each message needs. The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server. Prompts never leave your device.
 
+**Live:** https://lumen.relay-mustafas22.workers.dev
+
 ![LUMEN home screen with the liquid glass orb, aurora light, and prompt composer](docs/screenshots/home.jpg)
 
 ## Run locally
@@ -17,7 +19,16 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000) in a browser with WebGPU: recent Chrome, Edge, or Safari. For a production build, run `pnpm build` and then `pnpm start`.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) in a browser with WebGPU: recent Chrome, Edge, or Safari.
+
+## Deploy
+
+LUMEN has no server code. `pnpm build` writes a static site to `out/`, which any static host can serve. It is deployed to Cloudflare Workers static assets with the settings in `wrangler.jsonc`:
+
+```sh
+pnpm build
+npx wrangler deploy
+```
 
 ## The on-device model
 

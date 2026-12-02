@@ -1,16 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // LUMEN has no server code, so it builds to static files in out/ for any static host.
+  // Security headers live in public/_headers (Cloudflare Pages format).
+  output: 'export',
   devIndicators: false,
-  async headers() {
-    return [{
-      source: '/:path*',
-      headers: [
-        { key: 'X-Frame-Options', value: 'DENY' },
-        { key: 'X-Content-Type-Options', value: 'nosniff' },
-        { key: 'Referrer-Policy', value: 'no-referrer' },
-      ],
-    }]
-  },
 }
 
 export default nextConfig
