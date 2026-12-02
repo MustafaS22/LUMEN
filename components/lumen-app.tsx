@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  ArrowLeft, ArrowUp, BookOpen, Code2, Cpu, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
+  ArrowLeft, ArrowUp, BookOpen, Code2, Cpu, Gauge, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -14,12 +14,13 @@ import { layoutSchema, type LayoutSchema } from '@/lib/layout-schema'
 import { musicPlanSchema } from '@/lib/music'
 import { ModelPanel, statusLabel } from './model-panel'
 import { WorkspaceView } from './workspace/workspace-view'
-import type { SceneMode } from './liquid-scene'
+import type { Graphics, SceneMode } from './liquid-scene'
 
 const LiquidScene = dynamic(() => import('./liquid-scene'), { ssr: false })
 
 const storageKey = 'lumen.workspaces.v2'
 const chatKey = 'lumen.chat.v1'
+const graphicsKey = 'lumen.graphics'
 
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -77,6 +78,7 @@ export function LumenApp() {
   const [notice, setNotice] = useState('')
   const [scene, setScene] = useState<'off' | 'on' | 'ready'>('off')
   const [sceneKey, setSceneKey] = useState(0)
+  const [graphics, setGraphics] = useState<Graphics>('fancy')
   const controller = useRef<AbortController | null>(null)
   const modelPanel = useRef<HTMLDialogElement>(null)
   const library = useRef<HTMLDialogElement>(null)
@@ -99,6 +101,13 @@ export function LumenApp() {
         const parsed = messageSchema.safeParse(item)
         return parsed.success ? [parsed.data] : []
       }).slice(-60))
+    } catch {}
+    try {
+      // Without a saved choice, start lighter on devices with few cores or little memory.
+      const saved = localStorage.getItem(graphicsKey)
+      const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
+      if (saved === 'fancy' || saved === 'optimized') setGraphics(saved)
+      else if (navigator.hardwareConcurrency <= 4 || memory <= 4) setGraphics('optimized')
     } catch {}
     try {
       const gl = document.createElement('canvas').getContext('webgl2')
@@ -339,7 +348,7 @@ export function LumenApp() {
     <>
       <div className="scene" data-mode={mode === 'workspace' ? 'workspace' : 'home'} data-ready={scene === 'ready'} aria-hidden="true">
         {scene !== 'off' && (
-          <LiquidScene key={sceneKey} mode={mode} busy={ai.busy} onReady={() => setScene('ready')} onLost={() => {
+          <LiquidScene key={`${graphics}-${sceneKey}`} mode={mode} busy={ai.busy} graphics={graphics} onReady={() => setScene('ready')} onLost={() => {
             setScene('off')
             if (sceneKey < 3) window.setTimeout(() => {
               setSceneKey((value) => value + 1)
@@ -361,6 +370,16 @@ export function LumenApp() {
           <div className="topbar-actions">
             {(workspace || thread.length > 0) && <button type="button" className="btn btn-ghost btn-sm" onClick={newChat}><Plus size={14} /><span className="hide-sm">New chat</span></button>}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => library.current?.showModal()}><Library size={14} /><span className="hide-sm">Library</span></button>
+            <button type="button" className="btn btn-ghost btn-sm" aria-label={`Graphics: ${graphics}. Switch to ${graphics === 'fancy' ? 'optimized' : 'fancy'}.`}
+              title={graphics === 'fancy' ? 'Fancy graphics. Switch to optimized for smoother performance.' : 'Optimized graphics. Switch to fancy for the full effects.'}
+              onClick={() => {
+                const next = graphics === 'fancy' ? 'optimized' : 'fancy'
+                setGraphics(next)
+                try { localStorage.setItem(graphicsKey, next) } catch {}
+              }}>
+              {graphics === 'fancy' ? <Sparkles size={14} /> : <Gauge size={14} />}
+              <span className="hide-sm">{graphics === 'fancy' ? 'Fancy' : 'Optimized'}</span>
+            </button>
             <button type="button" className="btn btn-glass btn-sm model-chip" onClick={() => modelPanel.current?.showModal()} aria-label={`AI model: ${statusLabel(ai)}`}>
               <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
               <span>AI</span><small>{statusLabel(ai)}</small>

@@ -8,6 +8,8 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GlassPass } from './glass-pass'
 
 export type SceneMode = 'home' | 'chat' | 'thinking' | 'workspace'
+/** Fancy is the full scene. Optimized keeps the same motion with lighter geometry, shading, resolution, and frame rate. */
+export type Graphics = 'fancy' | 'optimized'
 
 const vertexShader = /* glsl */ `
 varying vec2 vUv;
@@ -32,7 +34,7 @@ float noise(vec2 p) {
 }
 float fbm(vec2 p) {
   float v = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.02 + vec2(1.7, 9.2); a *= 0.5; }
+  for (int i = 0; i < OCTAVES; i++) { v += a * noise(p); p = p * 2.02 + vec2(1.7, 9.2); a *= 0.5; }
   return v;
 }
 
@@ -63,11 +65,12 @@ void main() {
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`
 
-function Aurora({ mode }: { mode: SceneMode }) {
+function Aurora({ mode, lite }: { mode: SceneMode; lite: boolean }) {
   const size = useThree((state) => state.size)
   const material = useMemo(() => new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
+    defines: { OCTAVES: lite ? 3 : 5 },
     uniforms: { uTime: { value: 0 }, uEnergy: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) } },
     depthWrite: false,
     depthTest: false,
@@ -87,11 +90,11 @@ function Aurora({ mode }: { mode: SceneMode }) {
   )
 }
 
-function Blob({ mode }: { mode: SceneMode }) {
+function Blob({ mode, lite }: { mode: SceneMode; lite: boolean }) {
   const group = useRef<THREE.Group>(null)
   const viewport = useThree((state) => state.viewport)
   const geometry = useMemo(() => {
-    const shape = mergeVertices(new THREE.IcosahedronGeometry(1, 28))
+    const shape = mergeVertices(new THREE.IcosahedronGeometry(1, lite ? 14 : 28))
     shape.userData.base = Float32Array.from(shape.attributes.position.array)
     return shape
   }, [])
@@ -145,8 +148,8 @@ function Blob({ mode }: { mode: SceneMode }) {
     <group ref={group} scale={0.6}>
       <mesh geometry={geometry}>
         <MeshTransmissionMaterial
-          samples={6}
-          resolution={512}
+          samples={lite ? 3 : 6}
+          resolution={lite ? 256 : 512}
           thickness={1.1}
           roughness={0.03}
           transmission={1}
@@ -170,7 +173,7 @@ function Blob({ mode }: { mode: SceneMode }) {
   )
 }
 
-function Droplets({ mode }: { mode: SceneMode }) {
+function Droplets({ mode, lite }: { mode: SceneMode; lite: boolean }) {
   const group = useRef<THREE.Group>(null)
   const viewport = useThree((state) => state.viewport)
   useFrame((state, delta) => {
@@ -193,7 +196,7 @@ function Droplets({ mode }: { mode: SceneMode }) {
       {spots.map(([x, y, z, r], index) => (
         <Float key={index} speed={1 + index * 0.3} rotationIntensity={0.6} floatIntensity={1.4}>
           <mesh position={[x * viewport.width, y * viewport.height, z]}>
-            <sphereGeometry args={[r, 48, 48]} />
+            <sphereGeometry args={lite ? [r, 24, 24] : [r, 48, 48]} />
             <meshPhysicalMaterial transmission={1} thickness={0.6} roughness={0.02} ior={1.4} clearcoat={1} iridescence={0.6} color="#eef6ff" />
           </mesh>
         </Float>
@@ -202,25 +205,30 @@ function Droplets({ mode }: { mode: SceneMode }) {
   )
 }
 
-function Throttle({ active }: { active: boolean }) {
+function Throttle({ active, fps }: { active: boolean; fps: number }) {
   const invalidate = useThree((state) => state.invalidate)
   useEffect(() => {
     if (!active) return
-    const timer = window.setInterval(() => invalidate(), 1000 / 24)
+    const timer = window.setInterval(() => invalidate(), 1000 / fps)
     return () => window.clearInterval(timer)
-  }, [active, invalidate])
+  }, [active, fps, invalidate])
   return null
 }
 
-/** Full-screen glass scene. While the model generates, it drops to 24 fps to leave the GPU to inference. */
-export default function LiquidScene({ mode, busy, onReady, onLost }: { mode: SceneMode; busy: boolean; onReady: () => void; onLost: () => void }) {
+/**
+ * Full-screen glass scene. Fancy runs at the display's frame rate and drops to 24 fps while
+ * the model generates. Optimized runs at 30 fps, and 15 fps while the model generates.
+ * Changing `graphics` needs a remount, so the caller keys the component on it.
+ */
+export default function LiquidScene({ mode, busy, graphics, onReady, onLost }: { mode: SceneMode; busy: boolean; graphics: Graphics; onReady: () => void; onLost: () => void }) {
+  const lite = graphics === 'optimized'
   return (
     <Canvas
-      dpr={[1, 1.25]}
+      dpr={lite ? 1 : [1, 1.25]}
       camera={{ position: [0, 0, 6], fov: 35 }}
       // The scene is multisampled in the glass pass's render target; the canvas only shows the composite.
       gl={{ antialias: false, powerPreference: 'high-performance' }}
-      frameloop={busy ? 'demand' : 'always'}
+      frameloop={busy || lite ? 'demand' : 'always'}
       onCreated={({ gl }) => {
         // The model and the scene share one GPU; if the browser reclaims this context, let the app rebuild it.
         gl.domElement.addEventListener('webglcontextlost', (event) => {
@@ -231,17 +239,17 @@ export default function LiquidScene({ mode, busy, onReady, onLost }: { mode: Sce
       }}
       aria-hidden="true"
     >
-      <Throttle active={busy} />
-      <Aurora mode={mode} />
-      <Environment resolution={256} frames={1}>
+      <Throttle active={busy || lite} fps={lite ? (busy ? 15 : 30) : 24} />
+      <Aurora mode={mode} lite={lite} />
+      <Environment resolution={lite ? 128 : 256} frames={1}>
         <Lightformer form="rect" intensity={3} color="#a9dcff" position={[-4, 3, 2]} rotation={[0, Math.PI / 3, 0]} scale={[7, 1.4, 1]} />
         <Lightformer form="rect" intensity={2.4} color="#c9adff" position={[4, -1, 3]} rotation={[0, -Math.PI / 3, 0]} scale={[2, 6, 1]} />
         <Lightformer form="rect" intensity={1.8} color="#ffc6a8" position={[0, -4, -1]} rotation={[-Math.PI / 2, 0, 0]} scale={[9, 1, 1]} />
         <Lightformer form="rect" intensity={4} color="#ffffff" position={[0, 6, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[6, 6, 1]} />
       </Environment>
-      <Blob mode={mode} />
-      <Droplets mode={mode} />
-      <GlassPass veil={mode === 'workspace' ? 1 : 0} />
+      <Blob mode={mode} lite={lite} />
+      <Droplets mode={mode} lite={lite} />
+      <GlassPass veil={mode === 'workspace' ? 1 : 0} lite={lite} />
     </Canvas>
   )
 }

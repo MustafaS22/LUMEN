@@ -89,7 +89,7 @@ void main() {
 
 type Style = { radius: number; tint: number; shadow: number }
 
-export function GlassPass({ veil }: { veil: number }) {
+export function GlassPass({ veil, lite }: { veil: number; lite: boolean }) {
   const gl = useThree((state) => state.gl)
 
   const { target, material, quad, camera } = useMemo(() => {
@@ -98,7 +98,8 @@ export function GlassPass({ veil }: { veil: number }) {
     const target = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
       colorSpace: THREE.SRGBColorSpace,
-      samples: 4,
+      // Optimized mode skips multisampling; the blob's edges are slightly less smooth.
+      samples: lite ? 0 : 4,
       generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter,
     })
