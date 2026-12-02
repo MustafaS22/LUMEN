@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
-export type SceneMode = 'home' | 'thinking' | 'workspace'
+export type SceneMode = 'home' | 'chat' | 'thinking' | 'workspace'
 
 const vertexShader = /* glsl */ `
 varying vec2 vUv;
@@ -129,8 +129,10 @@ function Blob({ mode }: { mode: SceneMode }) {
     const wide = viewport.aspect > 1.1
     const target = mode === 'workspace'
       ? new THREE.Vector3(wide ? viewport.width * 0.32 : 0, wide ? -0.35 : -1.1, -1.2)
-      : new THREE.Vector3(0, viewport.height * 0.27, -0.4)
-    const scale = mode === 'workspace' ? 1.3 : Math.min(0.6, viewport.width * 0.14)
+      : mode === 'chat'
+        ? new THREE.Vector3(viewport.width * (wide ? 0.4 : 0.3), viewport.height * 0.22, -2)
+        : new THREE.Vector3(0, viewport.height * 0.27, -0.4)
+    const scale = mode === 'workspace' ? 1.3 : mode === 'chat' ? 0.8 : Math.min(0.6, viewport.width * 0.14)
     g.position.lerp(target, 1 - Math.exp(-2.2 * delta))
     g.scale.setScalar(THREE.MathUtils.damp(g.scale.x, scale, 2.2, delta))
     g.rotation.y += delta * (thinking ? 0.6 : 0.12)
@@ -175,7 +177,7 @@ function Droplets({ mode }: { mode: SceneMode }) {
     if (!g) return
     g.position.x = THREE.MathUtils.damp(g.position.x, state.pointer.x * 0.25, 1.5, delta)
     g.position.y = THREE.MathUtils.damp(g.position.y, state.pointer.y * 0.18, 1.5, delta)
-    const visible = mode === 'workspace' ? 0.55 : 1
+    const visible = mode === 'workspace' || mode === 'chat' ? 0.55 : 1
     g.scale.setScalar(THREE.MathUtils.damp(g.scale.x, visible, 2, delta))
   })
   const spots: [number, number, number, number][] = [

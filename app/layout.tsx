@@ -6,8 +6,8 @@ const geist = Geist({ subsets: ['latin'], variable: '--font-geist' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'LUMEN — Describe it. Watch it become an app.',
-  description: 'Build dashboards, games, documents, artwork, and music from a sentence with an AI model that runs entirely on your device.',
+  title: 'LUMEN — Your on-device AI helper',
+  description: 'Chat with an AI that runs entirely on your device, and have it build games, apps, lessons, artwork, and music when you ask.',
   icons: { icon: '/icon.svg' },
 }
 

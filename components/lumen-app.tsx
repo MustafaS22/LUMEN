@@ -1,14 +1,14 @@
 'use client'
 
 import {
-  ArrowUp, BookOpen, Code2, Cpu, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
+  ArrowLeft, ArrowUp, BookOpen, Code2, Cpu, History, ImageIcon, LayoutGrid, Library, MessageCircle, Music2, Plus, Sparkles, Square, Trash2, X,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { z } from 'zod'
 import { artPlanSchema } from '@/lib/art'
 import { getAI, initAI, isAbort, useAI } from '@/lib/ai/engine'
-import { buildLayout } from '@/lib/ai/tasks'
+import { assistantReply, buildLayout, routeMessage, type Turn } from '@/lib/ai/tasks'
 import { examples, type Outputs } from '@/lib/examples'
 import { layoutSchema, type LayoutSchema } from '@/lib/layout-schema'
 import { musicPlanSchema } from '@/lib/music'
@@ -20,6 +20,14 @@ import type { SceneMode } from './liquid-scene'
 const LiquidScene = dynamic(() => import('./liquid-scene'), { ssr: false })
 
 const storageKey = 'lumen.workspaces.v2'
+const chatKey = 'lumen.chat.v1'
+
+const messageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  workspace: z.object({ id: z.string(), title: z.string(), shell: z.string() }).optional(),
+})
+type Message = z.infer<typeof messageSchema>
 
 const workspaceSchema = z.object({
   id: z.string(),
@@ -45,13 +53,19 @@ const tints: Record<string, [string, string]> = {
 const shellIcon = { dashboard: LayoutGrid, ide: Code2, publisher: BookOpen, gallery: ImageIcon, music: Music2, answer: MessageCircle }
 
 const suggestions: [typeof Code2, string][] = [
-  [Code2, 'A neon snake game with a high score'],
-  [Music2, 'A lo-fi beat for late-night studying'],
-  [ImageIcon, 'A poster of a lighthouse at dawn'],
-  [LayoutGrid, 'A budget tracker for two weeks in Japan'],
-  [MessageCircle, 'Explain how black holes form'],
-  [BookOpen, 'A short guide to baking sourdough'],
+  [MessageCircle, 'What should I cook tonight?'],
+  [Code2, 'Build me a neon snake game'],
+  [BookOpen, 'Teach me how black holes form'],
+  [Music2, 'Make a lo-fi beat for studying'],
+  [ImageIcon, 'Design a poster of a lighthouse at dawn'],
+  [LayoutGrid, 'Help me budget two weeks in Japan'],
 ]
+
+function rich(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
+    part.startsWith('**') && part.endsWith('**') ? <strong key={index}>{part.slice(2, -2)}</strong> : part,
+  )
+}
 
 export function LumenApp() {
   const ai = useAI()
@@ -59,7 +73,8 @@ export function LumenApp() {
   const [recent, setRecent] = useState<Workspace[]>([])
   const [prompt, setPrompt] = useState('')
   const [refinement, setRefinement] = useState('')
-  const [job, setJob] = useState<{ kind: 'generate' | 'refine'; text: string } | null>(null)
+  const [thread, setThread] = useState<Message[]>([])
+  const [job, setJob] = useState<{ kind: 'route' | 'reply' | 'generate' | 'refine'; text: string } | null>(null)
   const [notice, setNotice] = useState('')
   const [scene, setScene] = useState<'off' | 'on' | 'ready'>('off')
   const [sceneKey, setSceneKey] = useState(0)
@@ -67,6 +82,8 @@ export function LumenApp() {
   const modelPanel = useRef<HTMLDialogElement>(null)
   const library = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const chatEnd = useRef<HTMLDivElement>(null)
+  const loaded = useRef(false)
 
   useEffect(() => {
     void initAI()
@@ -78,6 +95,13 @@ export function LumenApp() {
       }).slice(0, 12))
     } catch {}
     try {
+      const saved: unknown = JSON.parse(localStorage.getItem(chatKey) ?? '[]')
+      if (Array.isArray(saved)) setThread(saved.flatMap((item) => {
+        const parsed = messageSchema.safeParse(item)
+        return parsed.success ? [parsed.data] : []
+      }).slice(-60))
+    } catch {}
+    try {
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
       const gl = document.createElement('canvas').getContext('webgl2')
       gl?.getExtension('WEBGL_lose_context')?.loseContext()
@@ -85,6 +109,17 @@ export function LumenApp() {
     } catch {}
     return () => controller.current?.abort()
   }, [])
+
+  useEffect(() => {
+    if (!loaded.current) return
+    try { localStorage.setItem(chatKey, JSON.stringify(thread.slice(-60))) } catch {}
+  }, [thread])
+  // Declared after the save effect so the first commit (still holding the empty initial thread) is not saved.
+  useEffect(() => { loaded.current = true }, [])
+
+  useEffect(() => {
+    if (!workspace) chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [thread, job?.kind, job?.text, workspace])
 
   useEffect(() => {
     if (workspace) heading.current?.focus({ preventScroll: true })
@@ -109,12 +144,74 @@ export function LumenApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  /** Back to the conversation, keeping its history. */
   function home() {
-    controller.current?.abort()
+    if (job?.kind === 'refine') controller.current?.abort()
     setWorkspace(null)
     setNotice('')
     library.current?.close()
+  }
+
+  function newChat() {
+    controller.current?.abort()
+    setThread([])
+    setWorkspace(null)
+    setNotice('')
+    setPrompt('')
     window.scrollTo({ top: 0 })
+  }
+
+  async function send(event?: FormEvent, text = prompt) {
+    event?.preventDefault()
+    const value = text.trim()
+    if (!value || controller.current) return
+    if (getAI().status === 'unsupported') {
+      setNotice(getAI().error)
+      return
+    }
+    const active = new AbortController()
+    controller.current = active
+    const history: Turn[] = [...thread.map(({ role, content }) => ({ role, content })), { role: 'user', content: value }]
+    setThread((current) => [...current, { role: 'user', content: value }])
+    setPrompt('')
+    setNotice('')
+    setJob({ kind: 'route', text: '' })
+    let partial = ''
+    try {
+      const route = await routeMessage(history, active.signal)
+      if (route.mode === 'chat') {
+        setJob({ kind: 'reply', text: '' })
+        const reply = await assistantReply(history, {
+          signal: active.signal,
+          onText: (text) => {
+            partial = text
+            setJob({ kind: 'reply', text })
+          },
+        })
+        setThread((current) => [...current, { role: 'assistant', content: reply }])
+      } else {
+        setJob({ kind: 'generate', text: '' })
+        const layout = await buildLayout(route.request, null, { signal: active.signal, onText: (text) => setJob({ kind: 'generate', text }) })
+        const item: Workspace = { id: crypto.randomUUID(), source: 'ai', layout, outputs: {} }
+        setThread((current) => [...current, {
+          role: 'assistant',
+          content: `I built **${layout.title}** for you. ${layout.summary}`,
+          workspace: { id: item.id, title: layout.title, shell: layout.shell },
+        }])
+        open(item)
+      }
+    } catch (failure) {
+      if (isAbort(failure)) {
+        if (partial) setThread((current) => [...current, { role: 'assistant', content: partial }])
+      } else {
+        setNotice(failure instanceof SyntaxError
+          ? 'The model’s answer was cut off before it finished. Try a shorter or simpler request.'
+          : failure instanceof Error ? failure.message : 'The model could not answer.')
+      }
+    } finally {
+      if (controller.current === active) controller.current = null
+      setJob(null)
+    }
   }
 
   function update(item: Workspace) {
@@ -122,9 +219,10 @@ export function LumenApp() {
     remember(item)
   }
 
-  async function submit(kind: 'generate' | 'refine', event?: FormEvent) {
+  async function refine(event?: FormEvent) {
     event?.preventDefault()
-    const value = (kind === 'refine' ? refinement : prompt).trim()
+    const kind = 'refine' as const
+    const value = refinement.trim()
     if (!value || controller.current) return
     if (getAI().status === 'unsupported') {
       setNotice(getAI().error)
@@ -134,19 +232,16 @@ export function LumenApp() {
     controller.current = active
     setNotice('')
     setJob({ kind, text: '' })
-    const current = kind === 'refine' ? workspace : null
+    const current = workspace
+    if (!current) return
     try {
       const layout = await buildLayout(value, current?.layout ?? null, {
         signal: active.signal,
         onText: (text) => setJob({ kind, text }),
       })
       if (active.signal.aborted) return
-      const outputs = current ? keepOutputs(current, layout) : {}
-      const item: Workspace = { id: current?.id ?? crypto.randomUUID(), source: 'ai', layout, outputs }
-      if (current) update(item)
-      else open(item)
-      if (kind === 'generate') setPrompt('')
-      else setRefinement('')
+      update({ ...current, source: current.source, layout, outputs: keepOutputs(current, layout) })
+      setRefinement('')
     } catch (failure) {
       if (!isAbort(failure)) setNotice(failure instanceof SyntaxError
         ? 'The model’s answer was cut off before the workspace was complete. Try a shorter request.'
@@ -157,7 +252,7 @@ export function LumenApp() {
     }
   }
 
-  const mode: SceneMode = job || ai.busy ? 'thinking' : workspace ? 'workspace' : 'home'
+  const mode: SceneMode = job?.kind === 'generate' || job?.kind === 'refine' || (ai.busy && job?.kind !== 'reply') ? 'thinking' : workspace ? 'workspace' : thread.length ? 'chat' : 'home'
   const supported = ai.status !== 'unsupported'
 
   const progress = job && (
@@ -172,7 +267,7 @@ export function LumenApp() {
         <>
           <header>
             <Sparkles size={15} color="var(--accent)" aria-hidden="true" />
-            <strong className="shimmer">{job.text ? (job.kind === 'refine' ? 'Rebuilding the workspace' : 'Designing your workspace') : 'Thinking about your request'}</strong>
+            <strong className="shimmer">{job.text ? (job.kind === 'refine' ? 'Rebuilding the workspace' : 'Building your workspace') : 'Planning the workspace'}</strong>
             <span>{job.text ? `${Math.round(job.text.length / 3.4)} tokens` : ''}</span>
           </header>
           <div className="progress"><i style={{ width: `${Math.min(96, 6 + job.text.length / 40)}%` }} /></div>
@@ -210,6 +305,32 @@ export function LumenApp() {
     </>
   )
 
+  const composer = (
+    <form className="composer liquid" onSubmit={(event) => send(event)} aria-busy={!!job}>
+      <div className="composer-inner">
+        <label htmlFor="prompt" className="sr-only">Message LUMEN</label>
+        <textarea id="prompt" value={prompt} maxLength={2000} rows={thread.length ? 1 : 2} autoFocus
+          onChange={(event) => setPrompt(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }
+          }}
+          placeholder={thread.length ? 'Reply to LUMEN…' : 'Say hi, ask a question, or ask me to build something…'} disabled={!!job && job.kind !== 'refine'} />
+        <div className="composer-footer">
+          <button type="button" className="composer-status btn btn-ghost btn-sm" onClick={() => modelPanel.current?.showModal()}>
+            <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
+            <span>{supported ? (ai.status === 'ready' ? 'Private · runs on your GPU' : ai.status === 'loading' ? `Loading model ${Math.round(ai.progress * 100)}%` : 'Private · model loads on first message') : 'WebGPU required'}</span>
+          </button>
+          {job && job.kind !== 'refine'
+            ? <button type="button" className="btn btn-glass" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
+            : <button type="submit" className="btn btn-primary btn-icon" disabled={!prompt.trim() || !supported} aria-label="Send"><ArrowUp size={17} /></button>}
+        </div>
+      </div>
+    </form>
+  )
+
   function openExample(id: string) {
     const saved = recent.find((item) => item.id === `example-${id}`)
     const example = examples.find((entry) => entry.id === id)!
@@ -241,7 +362,7 @@ export function LumenApp() {
             <div className="crumb"><span aria-hidden="true">/</span><strong>{workspace.layout.title}</strong></div>
           )}
           <div className="topbar-actions">
-            {workspace && <button type="button" className="btn btn-ghost btn-sm" onClick={home}><Plus size={14} /><span className="hide-sm">New</span></button>}
+            {(workspace || thread.length > 0) && <button type="button" className="btn btn-ghost btn-sm" onClick={newChat}><Plus size={14} /><span className="hide-sm">New chat</span></button>}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => library.current?.showModal()}><Library size={14} /><span className="hide-sm">Library</span></button>
             <button type="button" className="btn btn-glass btn-sm model-chip" onClick={() => modelPanel.current?.showModal()} aria-label={`AI model: ${statusLabel(ai)}`}>
               <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
@@ -251,87 +372,93 @@ export function LumenApp() {
         </header>
 
         {!workspace ? (
-          <main className="home">
-            <section className="hero" aria-labelledby="hero-title">
-              <h1 id="hero-title">Describe it.<br /><em>Watch it become an app.</em></h1>
-              <p>LUMEN builds dashboards, games, documents, artwork, and music from a sentence, with an AI model that runs entirely on your device.</p>
+          <main className={thread.length ? 'conversation' : 'home'}>
+            {thread.length === 0 ? (
+              <>
+                <section className="hero" aria-labelledby="hero-title">
+                  <h1 id="hero-title">Hi, I’m LUMEN.<br /><em>Ask me anything.</em></h1>
+                  <p>Chat like you would with any assistant. When you want a game, an app, a song, artwork, or a lesson, I’ll build it right here. Everything runs privately on your device.</p>
+                  {composer}
+                  {notice && <p className="notice" role="alert">{notice}</p>}
+                  {!supported && !notice && <p className="notice">{ai.error} You can still open every example below.</p>}
+                  {!job && (
+                    <div className="suggestions">
+                      {suggestions.map(([Icon, text]) => (
+                        <button key={text} type="button" className="chip" onClick={() => void send(undefined, text)} disabled={!supported}><Icon size={14} aria-hidden="true" /> {text}</button>
+                      ))}
+                    </div>
+                  )}
+                </section>
 
-              <form className="composer liquid" onSubmit={(event) => submit('generate', event)} aria-busy={job?.kind === 'generate'}>
-                <div className="composer-inner">
-                  <label htmlFor="prompt" className="sr-only">What should LUMEN build?</label>
-                  <textarea id="prompt" value={prompt} maxLength={500} rows={2} autoFocus
-                    onChange={(event) => setPrompt(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                        event.preventDefault()
-                        event.currentTarget.form?.requestSubmit()
-                      }
-                    }}
-                    placeholder="A habit tracker for my morning routine…" disabled={!!job} />
-                  <div className="composer-footer">
-                    <button type="button" className="composer-status btn btn-ghost btn-sm" onClick={() => modelPanel.current?.showModal()}>
-                      <span className="dot" data-state={ai.busy ? 'busy' : ai.status} aria-hidden="true" />
-                      <span>{supported ? (ai.status === 'ready' ? 'Private · runs on your GPU' : ai.status === 'loading' ? `Loading model ${Math.round(ai.progress * 100)}%` : 'Private · model loads on first use') : 'WebGPU required'}</span>
-                    </button>
-                    {job
-                      ? <button type="button" className="btn btn-glass" onClick={() => controller.current?.abort()}><Square size={13} /> Stop</button>
-                      : <button type="submit" className="btn btn-primary" disabled={!prompt.trim() || !supported}>Build <ArrowUp size={16} /></button>}
+                <div className="section-head">
+                  <div>
+                    <h2>Things I can build</h2>
+                    <p>Open an example. No download needed.</p>
                   </div>
                 </div>
-              </form>
-              {job?.kind === 'generate' && <div style={{ width: 'min(100%, 760px)', margin: '0 auto' }}>{progress}</div>}
-              {notice && <p className="notice" role="alert">{notice}</p>}
-              {!supported && !notice && <p className="notice">{ai.error} You can still open every example below.</p>}
-
-              {!job && (
-                <div className="suggestions">
-                  {suggestions.map(([Icon, text]) => (
-                    <button key={text} type="button" className="chip" onClick={() => setPrompt(text)}><Icon size={14} aria-hidden="true" /> {text}</button>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <div className="section-head">
-              <div>
-                <h2>Start from an example</h2>
-                <p>Every studio, ready to explore. No download needed.</p>
-              </div>
-            </div>
-            <div className="cards">
-              {examples.map((example) => {
-                const Icon = categoryIcon[example.category] ?? LayoutGrid
-                const [tint, glow] = tints[example.id] ?? tints.studio
-                return (
-                  <button key={example.id} type="button" className="glass card" onClick={() => openExample(example.id)}>
-                    <span className="card-icon" style={{ ['--tint' as string]: tint, ['--glow' as string]: glow }}><Icon size={19} aria-hidden="true" /></span>
-                    <small>{example.category}</small>
-                    <strong>{example.layout.title}</strong>
-                    <p>{example.description}</p>
-                  </button>
-                )
-              })}
-            </div>
-
-            {recent.some((item) => item.source === 'ai') && (
-              <>
-                <div className="section-head"><div><h2>Recent</h2><p>Stored in this browser.</p></div></div>
-                <div className="recent-list">
-                  {recent.filter((item) => item.source === 'ai').map((item) => {
-                    const Icon = shellIcon[item.layout.shell] ?? History
-                    return <button key={item.id} type="button" className="chip" onClick={() => open(item)}><Icon size={14} aria-hidden="true" /> {item.layout.title}</button>
+                <div className="cards">
+                  {examples.map((example) => {
+                    const Icon = categoryIcon[example.category] ?? LayoutGrid
+                    const [tint, glow] = tints[example.id] ?? tints.studio
+                    return (
+                      <button key={example.id} type="button" className="glass card" onClick={() => openExample(example.id)}>
+                        <span className="card-icon" style={{ ['--tint' as string]: tint, ['--glow' as string]: glow }}><Icon size={19} aria-hidden="true" /></span>
+                        <small>{example.category}</small>
+                        <strong>{example.layout.title}</strong>
+                        <p>{example.description}</p>
+                      </button>
+                    )
                   })}
                 </div>
+
+                <p className="footer-note">
+                  Powered by open-weight Qwen models through WebLLM and WebGPU. Weights are cached by your browser; prompts never leave this device.<br />
+                  <a href="https://github.com/MustafaS22/LUMEN" target="_blank" rel="noreferrer">Source on GitHub</a>
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="thread" aria-live="polite">
+                  {thread.map((message, index) => (
+                    <div key={index} className={`turn ${message.role}`}>
+                      {message.role === 'assistant' && <span className="brand-orb turn-orb" aria-hidden="true" />}
+                      <div className="turn-body">
+                        <div className={`bubble ${message.role}`}>{rich(message.content)}</div>
+                        {message.workspace && (() => {
+                          const saved = recent.find((item) => item.id === message.workspace!.id)
+                          const Icon = shellIcon[message.workspace.shell as keyof typeof shellIcon] ?? LayoutGrid
+                          return (
+                            <button type="button" className="glass workspace-chip" disabled={!saved} onClick={() => saved && open(saved)}>
+                              <span className="card-icon"><Icon size={17} aria-hidden="true" /></span>
+                              <span><strong>{message.workspace.title}</strong><small>{saved ? 'Open workspace' : 'No longer saved'}</small></span>
+                            </button>
+                          )
+                        })()}
+                      </div>
+                    </div>
+                  ))}
+                  {job && job.kind !== 'refine' && (
+                    <div className="turn assistant">
+                      <span className="brand-orb turn-orb" aria-hidden="true" />
+                      <div className="turn-body">
+                        {job.kind === 'generate' || ai.status === 'loading' ? progress : (
+                          <div className="bubble assistant">
+                            {job.text ? rich(job.text) : <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {notice && <p className="notice" role="alert" style={{ margin: 0 }}>{notice}</p>}
+                  <div ref={chatEnd} />
+                </div>
+                <div className="thread-composer">{composer}</div>
               </>
             )}
-
-            <p className="footer-note">
-              Powered by open-weight Qwen models through WebLLM and WebGPU. Weights are cached by your browser; prompts never leave this device.<br />
-              <a href="https://github.com/MustafaS22/LUMEN" target="_blank" rel="noreferrer">Source on GitHub</a>
-            </p>
           </main>
         ) : (
           <main className="workspace">
+            <button type="button" className="btn btn-ghost btn-sm back" onClick={home}><ArrowLeft size={14} /> Back to chat</button>
             <div className="ws-head">
               <div>
                 <h1 ref={heading} tabIndex={-1}>{workspace.layout.title}</h1>
@@ -348,7 +475,7 @@ export function LumenApp() {
             />
             {job?.kind === 'refine' && <div style={{ position: 'fixed', left: '50%', bottom: 86, translate: '-50% 0', width: 'min(calc(100% - 28px), 720px)', zIndex: 20 }}>{progress}</div>}
             {notice && <p className="notice" role="alert">{notice}</p>}
-            <form className="dock liquid" onSubmit={(event) => submit('refine', event)}>
+            <form className="dock liquid" onSubmit={(event) => refine(event)}>
               <Sparkles size={17} className="lead" aria-hidden="true" />
               <label htmlFor="refine" className="sr-only">Change this workspace</label>
               <input id="refine" value={refinement} onChange={(event) => setRefinement(event.target.value)} maxLength={500} autoComplete="off"

@@ -1,8 +1,8 @@
 # LUMEN
 
-**Describe it. Watch it become an app.**
+**An AI helper that builds its own interface when you need one.**
 
-LUMEN turns one sentence into a working workspace: a dashboard, a playable game, a document, a vector poster, or a multitrack song. The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server. Prompts never leave your device.
+LUMEN starts as a plain chatbot. Say hi, ask a question, or get advice and it simply replies. When you ask it to make something — a game, an app, a lesson, a song, a poster, a tracker — it builds a working workspace for it: a playable game, a guided lesson with a tutor, a dashboard, a vector poster, or a multitrack song. A small router call on the model decides which mode each message needs. The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server. Prompts never leave your device.
 
 ![LUMEN home screen with the liquid glass orb, aurora light, and prompt composer](docs/screenshots/home.jpg)
 
