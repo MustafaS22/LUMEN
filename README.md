@@ -53,7 +53,8 @@ Ask for a change in the dock at the bottom of any workspace to rebuild it. **Fiv
 - **Next.js App Router** serves a fully client-side app. There are no API routes.
 - **WebLLM + WebGPU** run the model in a Web Worker so the interface and the 3D scene stay smooth. One request runs at a time through a small queue.
 - **Zod** defines every structure the model produces and validates layouts restored from storage.
-- **Liquid glass in WebGL**: a single fullscreen WebGL2 shader draws the aurora, the liquid orb, and the glass under every pane. Each frame it reads the panes' positions from the page and renders them as glass slabs that bend and split the light at their edges, with specular rims, tint, and soft shadows. There is no three.js and no CSS backdrop blur on panes. It renders at 60 fps only while something moves, 30 fps when idle, and 15 fps while the model is generating, so inference keeps the GPU. Resolution drops automatically on slow devices, and without WebGL the panes fall back to frosted CSS glass.
+- **Three.js / React Three Fiber** render a fluid aurora, a liquid glass orb with a transmission material, and floating droplets. The scene drops to 24 fps while the model is generating to leave the GPU to inference.
+- **Liquid glass panes in WebGL**: the scene renders into a texture, and one fullscreen pass draws it with a glass slab under every pane. Pane positions are read from the page each frame. Each slab bends and splits the real scene at its edges, frosts it, and adds rim light, tint, and a soft shadow. Panes use no CSS backdrop blur. Without WebGL they fall back to frosted CSS glass.
 - Generated apps run in an `allow-scripts` sandbox with a CSP that blocks all network access. Downloaded HTML runs under whatever environment opens it, so review it before hosting it.
 
 ## Development
