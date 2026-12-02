@@ -159,8 +159,8 @@ export function GlassPass({ veil, lite }: { veil: number; lite: boolean }) {
 
     const found: { rect: DOMRect; style: Style; area: number; index: number }[] = []
     let index = 0
-    // Paint order: panes, then floating controls, then the bars that sit over everything.
-    for (const selector of ['.glass:not(dialog):not(.liquid)', '.liquid:not(.topbar, .dock)', '.topbar, .dock']) {
+    // Paint order: panes, then floating controls, then the sidebar, which can slide over both.
+    for (const selector of ['.glass:not(dialog):not(.liquid):not(.sidebar)', '.liquid', '.sidebar']) {
       for (const el of document.querySelectorAll(selector)) {
         index++
         const rect = el.getBoundingClientRect()

@@ -90,7 +90,8 @@ function Aurora({ mode, lite }: { mode: SceneMode; lite: boolean }) {
   )
 }
 
-function Blob({ mode, lite }: { mode: SceneMode; lite: boolean }) {
+function Blob({ mode, lite, shift }: { mode: SceneMode; lite: boolean; shift: number }) {
+  const size = useThree((state) => state.size)
   const group = useRef<THREE.Group>(null)
   const viewport = useThree((state) => state.viewport)
   const geometry = useMemo(() => {
@@ -136,6 +137,8 @@ function Blob({ mode, lite }: { mode: SceneMode; lite: boolean }) {
       : mode === 'chat'
         ? new THREE.Vector3(viewport.width * (wide ? 0.4 : 0.3), viewport.height * 0.22, -2)
         : new THREE.Vector3(0, viewport.height * 0.27, -0.4)
+    // On the start screen, center over the content column when a sidebar takes space on the left.
+    if (mode === 'home' || mode === 'thinking') target.x += (shift / size.width) * viewport.width
     const scale = mode === 'workspace' ? 1.3 : mode === 'chat' ? 0.8 : Math.min(0.6, viewport.width * 0.14)
     g.position.lerp(target, 1 - Math.exp(-2.2 * delta))
     g.scale.setScalar(THREE.MathUtils.damp(g.scale.x, scale, 2.2, delta))
@@ -220,7 +223,7 @@ function Throttle({ active, fps }: { active: boolean; fps: number }) {
  * the model generates. Optimized runs at 30 fps, and 15 fps while the model generates.
  * Changing `graphics` needs a remount, so the caller keys the component on it.
  */
-export default function LiquidScene({ mode, busy, graphics, onReady, onLost }: { mode: SceneMode; busy: boolean; graphics: Graphics; onReady: () => void; onLost: () => void }) {
+export default function LiquidScene({ mode, busy, graphics, shift = 0, onReady, onLost }: { mode: SceneMode; busy: boolean; graphics: Graphics; shift?: number; onReady: () => void; onLost: () => void }) {
   const lite = graphics === 'optimized'
   return (
     <Canvas
@@ -247,7 +250,7 @@ export default function LiquidScene({ mode, busy, graphics, onReady, onLost }: {
         <Lightformer form="rect" intensity={1.8} color="#ffc6a8" position={[0, -4, -1]} rotation={[-Math.PI / 2, 0, 0]} scale={[9, 1, 1]} />
         <Lightformer form="rect" intensity={4} color="#ffffff" position={[0, 6, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[6, 6, 1]} />
       </Environment>
-      <Blob mode={mode} lite={lite} />
+      <Blob mode={mode} lite={lite} shift={shift} />
       <Droplets mode={mode} lite={lite} />
       <GlassPass veil={mode === 'workspace' ? 1 : 0} lite={lite} />
     </Canvas>

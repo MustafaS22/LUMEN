@@ -1,22 +1,29 @@
 # LUMEN
 
-**An AI helper that builds its own interface when you need one.**
+**The AI app that adapts to what you need.**
 
-LUMEN starts as a plain chatbot. When you ask it to make something, such as a game, an app, a lesson, a song, a poster, or a tracker, it builds a working workspace for it. The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server, and your prompts never leave your device.
+Most AI apps give you one shape: a chat box. LUMEN changes shape to fit the task. Ask a question and it answers in conversation. Ask for something bigger and it becomes the right tool for the job: a game you can play, a lesson with a tutor, a budget planner, a music studio, or a poster you can edit. Then keep reshaping that tool in plain language.
+
+The AI is a free, open-weight model that runs **entirely in your browser on your GPU**. There is no account, no API key, and no server, and your messages never leave your device.
 
 **Try it live:** https://lumen.relay-mustafas22.workers.dev
 
-![LUMEN home screen with the liquid glass orb, droplets, aurora light, and message box](docs/screenshots/home.jpg)
+![LUMEN start screen: "What do you need?" with a message box, six starting points, and the sidebar of chats](docs/screenshots/home.jpg)
 
 ## How it works
 
-1. **Just chat.** Say hi, ask a question, or ask for advice, and LUMEN replies like any assistant.
-2. **Ask it to make something.** "Build me a snake game", "teach me how black holes form", or "make a lo-fi beat" opens a workspace built for that request. A link to the workspace stays in the conversation.
-3. **Change it in plain language.** Type a change in the bar at the bottom of a workspace, for example "add a high score", and LUMEN rebuilds it. Use **Back to chat** to return to the conversation.
+1. **Start with what you need.** Type anything, or pick a starting point: talk it through, build an app or game, learn a topic, plan and track, make music, or design artwork.
+2. **LUMEN picks the shape.** Before each reply, a short call on the model decides whether your message needs a conversation or a tool. Greetings, questions, explanations, and advice get a chat answer. Requests to make, plan, track, or learn something get a workspace built for that request. You see each step as it is built.
+3. **Reshape it.** Type a change in the bar at the bottom of any workspace, for example "add a high score" or "make the budget weekly", and LUMEN rebuilds it. **Back to chat** returns to the conversation that made it.
 
-Before each reply, a short call on the model decides whether the message needs a chat answer or a workspace. Greetings, questions, explanations, and advice get a chat answer. Requests to make a game, app, lesson, song, artwork, document, or tracker get a workspace.
+![A conversation in LUMEN with formatted replies, copy and regenerate actions, and a link to a built workspace](docs/screenshots/chat.jpg)
 
-![A conversation with LUMEN over the liquid glass scene](docs/screenshots/chat.jpg)
+### Chats, workspaces, and settings
+
+- **Chats** are kept in the sidebar, grouped by date. Search, rename, or delete them, with undo.
+- **Workspaces** collects everything LUMEN has built for you, plus ready-made templates that open without a model download.
+- **Settings** holds the AI model, the graphics level, keyboard shortcuts, and your data: export everything as JSON, or delete chats and workspaces.
+- **Keyboard shortcuts:** ⌘⇧O new chat, ⌘B sidebar, ⌘, settings, Esc stop generating.
 
 ## What it builds
 
@@ -28,15 +35,17 @@ Before each reply, a short call on the model decides whether the message needs a
 | Vector studio | A layered SVG poster from a palette and composition the model chooses. Swap styles and colors, remix, and export SVG or PNG. |
 | Music studio | The model writes a key, chord progression, melody, and groove. LUMEN arranges lead, chords, bass, and drums and plays them with Web Audio. Change tempo, key, and scale while it plays. |
 
-**Five examples work without downloading a model**, including a playable synthwave loop and a vector poster. Your conversation, recent workspaces, edits, and generated code, art, and music are kept in this browser.
+**Five templates work without downloading a model**, including a playable synthwave loop and a vector poster. Your chats, workspaces, edits, and generated code, art, and music are kept in this browser.
 
 ![A code studio workspace with the editor and a running focus timer](docs/screenshots/code-studio.jpg)
 
+![The Workspaces page with built workspaces and templates](docs/screenshots/workspaces.jpg)
+
 ![A dashboard workspace on liquid glass panes](docs/screenshots/dashboard.jpg)
 
-## Graphics: Fancy or Optimized
+## Graphics
 
-The button beside **Library** in the top bar switches between two graphics modes. LUMEN remembers your choice. Without a saved choice, it starts in Optimized on devices with 4 or fewer CPU cores or 4 GB of memory or less.
+Choose a graphics level in **Settings → General**. LUMEN remembers your choice. Without a saved choice, it starts in Optimized on devices with 4 or fewer CPU cores or 4 GB of memory or less.
 
 | | Fancy | Optimized |
 | --- | --- | --- |
@@ -46,11 +55,11 @@ The button beside **Library** in the top bar switches between two graphics modes
 | Aurora | 5 noise layers | 3 noise layers |
 | Edge smoothing | 4× multisampling | Off |
 
-The orb and droplets move the same way in both modes. Only the rendering is lighter.
+The orb and droplets move the same way in both modes. Only the rendering is lighter. **Off** replaces the 3D scene with a still background, for battery and older devices.
 
 ## The on-device model
 
-LUMEN uses [WebLLM](https://github.com/mlc-ai/web-llm) to run quantized [Qwen](https://huggingface.co/Qwen) models in a Web Worker with WebGPU. Choose a model from the **AI** button in the top bar:
+LUMEN uses [WebLLM](https://github.com/mlc-ai/web-llm) to run quantized [Qwen](https://huggingface.co/Qwen) models in a Web Worker with WebGPU. Choose a model in **Settings → AI model**, or click the model status at the bottom of the sidebar:
 
 | Model | Size | Best for |
 | --- | --- | --- |
@@ -58,7 +67,7 @@ LUMEN uses [WebLLM](https://github.com/mlc-ai/web-llm) to run quantized [Qwen](h
 | Balanced · Qwen2.5 3B (default) | ≈1.8 GB | Layouts, code, and music |
 | Deep · Qwen3 4B | ≈2.3 GB | Best quality on capable GPUs |
 
-Your first message downloads the model once from Hugging Face. After that the browser cache serves it, and LUMEN starts the model automatically when you return. You can remove a download from the same panel. You need a browser with WebGPU: a recent Chrome, Edge, or Safari.
+Your first message downloads the model once from Hugging Face. After that the browser cache serves it, and LUMEN starts the model automatically when you return. You can remove a download from the same page. You need a browser with WebGPU: a recent Chrome, Edge, or Safari.
 
 Structured output is reliable on small models because generation is **grammar-constrained**. Layouts, music, and artwork are decoded against JSON schemas derived from the app's Zod types, so the model cannot return malformed JSON.
 
@@ -68,7 +77,7 @@ Structured output is reliable on small models because generation is **grammar-co
 - **WebLLM + WebGPU** run the model in a Web Worker, so the interface stays smooth. One request runs at a time through a small queue.
 - **Zod** defines every structure the model produces and validates data restored from storage.
 - **Three.js / React Three Fiber** render a fluid aurora, a liquid glass orb with a transmission material, and floating droplets.
-- **Liquid glass panes in WebGL**: the 3D scene renders into a texture, and one fullscreen pass draws it with a glass slab under every pane. Pane positions are read from the page each frame. Each slab bends and splits the real scene at its edges, frosts it, and adds rim light, tint, and a soft shadow. Panes use no CSS backdrop blur. Without WebGL they fall back to frosted CSS glass.
+- **Liquid glass panes in WebGL**: the 3D scene renders into a texture, and one fullscreen pass draws it with a glass slab under every pane. Pane positions, including the sidebar, are read from the page each frame. Each slab bends and splits the real scene at its edges, frosts it, and adds rim light, tint, and a soft shadow. Panes use no CSS backdrop blur. Without WebGL they fall back to frosted CSS glass.
 - Generated apps run in an `allow-scripts` sandbox with a CSP that blocks all network access. Downloaded HTML runs under whatever environment opens it, so review it before hosting it.
 
 ## Run locally

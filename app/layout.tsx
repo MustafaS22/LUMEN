@@ -6,14 +6,14 @@ const geist = Geist({ subsets: ['latin'], variable: '--font-geist' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'LUMEN — Your on-device AI helper',
-  description: 'Chat with an AI that runs entirely on your device, and have it build games, apps, lessons, artwork, and music when you ask.',
+  title: 'LUMEN · The AI app that adapts to what you need',
+  description: 'LUMEN adapts to what you need. Ask a question and it answers. Ask for more and it becomes the right tool: an app, a lesson, a planner, a music studio. It runs privately on your device.',
   icons: { icon: '/icon.svg' },
 }
 
 export const viewport: Viewport = {
   colorScheme: 'dark',
-  themeColor: '#04050b',
+  themeColor: '#05060c',
 }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -1,16 +1,11 @@
 'use client'
 
-import { ArrowUp, Sparkles, Square } from 'lucide-react'
+import { ArrowUp, MessageCircle, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAbort, useAI } from '@/lib/ai/engine'
 import { chatReply, type ChatMessage } from '@/lib/ai/tasks'
 import type { ChatBlock } from '@/lib/layout-schema'
-
-function rich(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
-    part.startsWith('**') && part.endsWith('**') ? <strong key={index}>{part.slice(2, -2)}</strong> : part,
-  )
-}
+import { Markdown } from '../markdown'
 
 export function ChatPanel({ block, context, tall = false }: { block: ChatBlock; context: string; tall?: boolean }) {
   const ai = useAI()
@@ -63,7 +58,7 @@ export function ChatPanel({ block, context, tall = false }: { block: ChatBlock; 
   return (
     <section className={`glass chat ${tall ? 'tall' : ''}`} aria-label={block.title}>
       <header className="chat-head">
-        <span className="chat-avatar"><Sparkles size={16} aria-hidden="true" /></span>
+        <span className="chat-avatar"><MessageCircle size={15} aria-hidden="true" /></span>
         <span>
           <strong>{block.title}</strong>
           <small>{unavailable ? 'Needs WebGPU' : ai.status === 'ready' ? 'On-device assistant' : 'Starts when you send a message'}</small>
@@ -71,11 +66,11 @@ export function ChatPanel({ block, context, tall = false }: { block: ChatBlock; 
       </header>
       <div className="chat-log" ref={log} aria-live="polite">
         {messages.map((message, index) => (
-          <div key={index} className={`msg ${message.role}`}>{rich(message.content)}</div>
+          <div key={index} className={`msg ${message.role}`}>{message.role === 'assistant' ? <Markdown text={message.content} /> : message.content}</div>
         ))}
         {streaming !== null && (
           <div className="msg assistant">
-            {streaming ? rich(streaming) : <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
+            {streaming ? <Markdown text={streaming} /> : <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
           </div>
         )}
         {error && <div className="msg assistant error">{error}</div>}
@@ -83,9 +78,9 @@ export function ChatPanel({ block, context, tall = false }: { block: ChatBlock; 
       <form className="chat-form" onSubmit={send}>
         <label htmlFor={`chat-${block.title}`} className="sr-only">Message {block.title}</label>
         <input id={`chat-${block.title}`} className="field" value={draft} onChange={(event) => setDraft(event.target.value)}
-          placeholder={block.placeholder || 'Ask anything…'} disabled={unavailable} maxLength={2000} autoComplete="off" />
+          placeholder={block.placeholder || 'Ask a question'} disabled={unavailable} maxLength={2000} autoComplete="off" />
         {streaming !== null
-          ? <button type="button" className="btn btn-glass btn-icon" onClick={() => controller.current?.abort()} aria-label="Stop"><Square size={14} /></button>
+          ? <button type="button" className="btn btn-secondary btn-icon" onClick={() => controller.current?.abort()} aria-label="Stop"><Square size={14} /></button>
           : <button type="submit" className="btn btn-primary btn-icon" disabled={!draft.trim() || unavailable} aria-label="Send"><ArrowUp size={16} /></button>}
       </form>
     </section>
