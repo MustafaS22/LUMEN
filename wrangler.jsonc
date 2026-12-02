@@ -1,0 +1,9 @@
+{
+  // Serves the static export in out/ from Cloudflare's edge.
+  "name": "lumen",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page"
+  }
+}
